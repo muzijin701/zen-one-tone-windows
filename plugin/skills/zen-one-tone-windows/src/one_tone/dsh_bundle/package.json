@@ -1,0 +1,21 @@
+{
+  "name": "one-tone-dsh-theme",
+  "version": "0.1.0",
+  "description": "One-Tone Light and Dark palette for DeepSeek Harness Desktop",
+  "type": "module",
+  "exports": {
+    ".": "./host.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "engines": { "dsh": "0.2.2-rc.5" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-theme"]
+    }
+  }
+}

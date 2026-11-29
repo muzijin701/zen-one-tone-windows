@@ -4,7 +4,8 @@
 
 Unify your Windows desktop, wallpaper, and everyday app themes around a single Seed Color. Currently ships the `zen-one-tone-windows` plugin and Skill.
 
-- **Supported targets**: Windows desktop and wallpaper, Windows Terminal, VS Code, TRAE, Antigravity IDE, ChatGPT App, Antigravity, MATLAB (`>= R2025a`), Chrome, and GitHub Copilot desktop app (`github-copilot`).
+- **Supported targets**: Windows desktop and wallpaper, Windows Terminal, VS Code, TRAE, Antigravity IDE, ChatGPT App, Antigravity, MATLAB (`>= R2025a`), Chrome, GitHub Copilot desktop app (`github-copilot`), and the official Windows DeepSeek Harness (`deepseek-harness`, `0.2.2-rc.5`).
+- **DeepSeek Harness** is included in default sync. The first Apply installs the bundle, which loads on the next launch and follows the system's light or dark appearance. Before writing, One-Tone attempts a graceful shutdown and force-terminates Harness if it is still running after three seconds.
 - **Supported OS**: Windows 10 22H2+ (build `>= 19045`) and Windows 11 22H2+ (build `>= 22621`). Cursor is not supported as a theme target.
 
 ## 1. Install and update

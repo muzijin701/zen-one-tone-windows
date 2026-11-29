@@ -189,12 +189,20 @@ _Avoid_: 仅以注册表壁纸路径代替真实桌面状态、多屏只备份�
 安装和调用 One-Tone Skill 的 Agent 客户端。宿主支持描述的是分发与调用能力，Target 描述的是可统一主题的应用或系统。
 
 **Target**  
-一个独立的主题集成：Windows、Windows Terminal、VS Code、TRAE、Antigravity IDE、ChatGPT desktop app、Antigravity desktop app、MATLAB desktop app、Chrome 或 GitHub Copilot desktop app。
+一个独立的主题集成：Windows、Windows Terminal、VS Code、TRAE、Antigravity IDE、ChatGPT desktop app、Antigravity desktop app、MATLAB desktop app、Chrome、GitHub Copilot desktop app 或 DeepSeek Harness Desktop。
 _Avoid_: 应用（当 Windows 系统也在讨论范围内时）
 
 **ChatGPT desktop app**
 当前 ChatGPT Windows/macOS 桌面产品，包含 Chat、Work 和 Codex 视图；本项目的 `chatgpt-app` Target 只管理桌面 App 的用户界面主题，不管理 Codex CLI/TUI。
 _Avoid_: Codex CLI、Windows Terminal 主题
+
+**DeepSeek Harness Desktop**
+DeepSeek 官方 Windows 桌面应用（Target 标识符 `deepseek-harness`）。首版主题范围是会话、侧栏、输入区和常用控件，由同一 **Seed Color** 派生浅深两套 **Palette**，并按 **Solid appearance** 验收。
+_Avoid_: `dsh web`、TUI、第三方桌面壳
+
+**Harness theme bundle**
+在 **DeepSeek Harness Desktop** 的桌面 profile 中启用、随应用启动加载并呈现 One-Tone **Palette** 的主题组件。
+_Avoid_: One-Tone Marketplace 的 **Plugin**、每次同步手动选用的主题
 
 **Antigravity desktop app**
 Google Antigravity 2.0 桌面客户端（Target 标识符 `antigravity`），通过 `~/.gemini/config/config.json` 的 `userSettings.themeMode`、`customThemeSeedsLight`、`customThemeSeedsDark` 以及 `%APPDATA%\Antigravity\app_storage.json` 的 `hubSurfaceBackgroundColor` 管理浅色/深色自定义主题种子与模式无关的 Hub 表面背景色。
@@ -213,7 +221,7 @@ _Avoid_: MATLAB 旧版 Java 桌面（<= R2024b）、MATLAB 绘图主题、修改
 _Avoid_: 在进程状态未知或未退出时盲写、后台监听同步
 
 **Managed process shutdown**
-仅在写操作阶段（Apply、`sync` 与 Rollback，严禁用于 Preview、Detect 或 Verify）针对受 `Live-process write guard` 保护的 `chrome`、`matlab` 与 `github-copilot` 进程执行的默认受管关闭流程：先发送温和关闭信号（最多等待 3 秒），超时仍未退出再强制结束进程，并经 `Live-process write guard` 复核已退出后才写入磁盘；写完后不自动重新打开应用，若进程枚举失败或未能退出则 fail-closed 阻断写入。
+仅在写操作阶段（Apply、`sync` 与 Rollback，严禁用于 Preview、Detect 或 Verify）针对受 `Live-process write guard` 保护的 `chrome`、`matlab`、`github-copilot` 与 `deepseek-harness` 进程执行的默认受管关闭流程：先发送温和关闭信号（最多等待 3 秒），超时仍未退出再强制结束进程，并经 `Live-process write guard` 复核已退出后才写入磁盘；写完后不自动重新打开应用，若进程枚举失败或未能退出则 fail-closed 阻断写入。
 _Avoid_: 在只读阶段关闭进程、状态未知时执行强杀、写完后擅自重启应用
 
 **GitHub Copilot desktop app**

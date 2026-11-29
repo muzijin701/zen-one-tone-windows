@@ -29,16 +29,21 @@ from .adapters.windows import WindowsDesktopBackend, WindowsRegistryBackend
 from .adapters.chrome import _generated_values as _chrome_generated_values
 from .adapters.codex import _theme_updates
 from .adapters.github_copilot import _generated_values as _github_copilot_generated_values
+from .adapters.deepseek_harness import DeepSeekHarnessAdapter
 from .adapters.windows import _theme_registry_values
 from .adapters.vscode_family import build_theme_json
 from .field_mappings import TERMINAL_APPEARANCE_FIELDS, TERMINAL_FIELD_MAPPINGS
+from .dsh_theme import DSH_BUNDLE_VERSION, DSH_INSTALL, DSH_MODE, theme_tokens
 from .inventory import inventory_groups
 from .palette import mode_independent_surface
 from .plan import Plan, PlanIntegrityError, create_plan, load_plan, save_plan
 from .storage import json_safe
 from .transaction import TransactionStatus, TransactionStore, apply_plan, verify_plan
 
-DEFAULT_TARGETS = ("windows", "terminal", "vscode", "trae", "antigravity-ide", "chatgpt-app", "antigravity", "matlab", "chrome", "github-copilot")
+DEFAULT_TARGETS = (
+    "windows", "terminal", "vscode", "trae", "antigravity-ide", "chatgpt-app",
+    "antigravity", "matlab", "chrome", "github-copilot", "deepseek-harness",
+)
 
 
 def _default_runtime_dir() -> Path:
@@ -317,6 +322,12 @@ def build_target_adapters(targets, state_dir: Path, target_instances: dict[str, 
                 userprofile=userprofile,
                 app_mode=app_mode,
             )
+        elif target == "deepseek-harness":
+            instance = (
+                target_instances.get(target, {"status": "skipped", "reason": "Missing frozen DeepSeek Harness instance"})
+                if target_instances is not None else None
+            )
+            registry[target] = DeepSeekHarnessAdapter(target_instance=instance)
         else:
             registry[target] = UnsupportedAdapter(target)
     return registry
@@ -332,6 +343,12 @@ def _preview_values(plan: Plan, target: str) -> dict[str, Any]:
             generated = _chrome_generated_values(plan)
         elif target == "github-copilot":
             generated = _github_copilot_generated_values(plan)
+        elif target == "deepseek-harness":
+            generated = {
+                **{name: pair[mode] for name, pair in theme_tokens(plan).items()},
+                DSH_MODE: "system",
+                DSH_INSTALL: DSH_BUNDLE_VERSION,
+            }
         elif target == "chatgpt-app":
             generated = {f"{table.removeprefix('desktop.')}.{key}": value for table, entries in _theme_updates(plan.palettes).items() for key, value in entries.items()}
             generated["appearanceTheme"] = "system"

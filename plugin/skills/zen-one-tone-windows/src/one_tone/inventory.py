@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .dsh_theme import DSH_COLORS, DSH_INSTALL, DSH_MODE, DSH_SOLID, DSH_VERSION
+
 from .field_mappings import TERMINAL_APPEARANCE_FIELDS, VSCODE_FIELD_DATA, field_mappings_for, terminal_capabilities, vscode_capabilities
 
 FIELD_INVENTORY: dict[str, tuple[str, ...]] = {
@@ -109,6 +111,7 @@ FIELD_INVENTORY: dict[str, tuple[str, ...]] = {
         "app_state.theme-settings-v2.state.terminalMode",
         "app_state.native-first-paint-theme-v1",
     ),
+    "deepseek-harness": (*DSH_COLORS, DSH_MODE, DSH_INSTALL, DSH_SOLID),
 }
 
 for _target in ("terminal", "vscode", "trae", "antigravity-ide"):
@@ -156,6 +159,7 @@ _SOURCES = {
     "chrome": "verified-chrome-preferences-v1",
     "matlab": "verified-matlab-mlsettings-v1",
     "github-copilot": "verified-github-copilot-app-state-v6",
+    "deepseek-harness": "https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/ui-theme/src/styles/design-platform.css",
 }
 _BASELINES = {
     "windows": "Windows 10 22H2 / Windows 11 22H2",
@@ -168,6 +172,7 @@ _BASELINES = {
     "chrome": "Google Chrome Windows desktop Preferences (verified on Chrome 158)",
     "matlab": "MATLAB >= R2025a Web desktop (verified on R2026a matlab.mlsettings)",
     "github-copilot": "GitHub Copilot desktop app v1.5.0 (59 bundled dual-mode presets; ~/.copilot/data.db app_state schema v6)",
+    "deepseek-harness": f"DeepSeek Harness Windows Desktop {DSH_VERSION}",
 }
 _INVENTORY_VERSION = "2026-11-29.v7"
 
@@ -358,10 +363,13 @@ def field_inventory_for(target: str) -> tuple[dict[str, str], ...]:
                         "app_state.theme-settings-v2.state.mode",
                         "app_state.theme-settings-v2.state.terminalMode",
                         "app_state.native-first-paint-theme-v1",
+                        DSH_MODE,
+                        DSH_INSTALL,
+                        DSH_SOLID,
                     } or name.endswith(".accentSource") or any(token in name.casefold() for token in ("display", "prevalence", "contrast", "opaquewindows", "adjustindistinguishablecolors"))
                     else "color"
                 ),
-                "visual_role": mapping.visual_role if mapping else _field_role(name),
+                "visual_role": mapping.visual_role if mapping else DSH_COLORS.get(name, _field_role(name)),
                 "visual_region": mapping.visual_region if mapping else _field_region(target, name),
                 "mode_support": "light,dark",
                 "official_source": "https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-appearance#adjust-indistinguishable-colors" if name == "profile.adjustIndistinguishableColors" else _SOURCES.get(target, "unknown"),

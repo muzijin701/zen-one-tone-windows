@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # 统一 Windows 主题
 
-默认处理全部已实现目标：`windows`、`terminal`、`vscode`、`trae`、`antigravity-ide`、`chatgpt-app`、`antigravity`、`matlab`、`chrome`、`github-copilot`。只有用户明确指定目标时才缩小范围；不要把“统一电脑主题”解释成只处理当前提到的一个应用。Cursor 暂不属于用户可见支持目标，显式指定时安全返回 `skipped`。
+默认处理 `windows`、`terminal`、`vscode`、`trae`、`antigravity-ide`、`chatgpt-app`、`antigravity`、`matlab`、`chrome`、`github-copilot`、`deepseek-harness`。用户明确指定目标时按所选范围执行。按[目标矩阵](references/targets.md)处理 DeepSeek Harness 的首次安装、受管关闭和回滚。Cursor 显式指定时返回 `skipped`。
 
 ## 交互与简化流程
 

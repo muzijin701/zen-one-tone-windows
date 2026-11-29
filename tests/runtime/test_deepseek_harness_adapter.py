@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from one_tone.adapters.deepseek_harness import DeepSeekHarnessAdapter
+from one_tone.cli import _build_parser, _target_names, build_target_adapters
+from one_tone.dsh_theme import DSH_BUNDLE, DSH_VERSION, theme_tokens
+from one_tone.palette import contrast_ratio
+from one_tone.plan import create_plan, load_plan, save_plan
+from one_tone.transaction import TransactionStatus, TransactionStore, apply_plan
+
+
+@pytest.fixture
+def harness(tmp_path):
+    exe = tmp_path / "program" / "DeepSeek Harness.exe"
+    exe.parent.mkdir()
+    exe.touch()
+    resources = exe.parent / "resources"
+    runtime = resources / "runtime" / "primary-runtime" / "runtime.json"
+    runtime.parent.mkdir(parents=True)
+    runtime.write_text(json.dumps({"desktopVersion": DSH_VERSION, "platform": "win32"}))
+    (resources / "app.asar").touch()
+    home = tmp_path / "home"
+    profile = home / "profiles" / "desktop"
+    profile.mkdir(parents=True)
+    manifest = profile / "package.json"
+    initial_manifest = {"dependencies": {}, "dsh": {"profile": {"bundles": ["@deepseek-ai/dsh-base"]}}}
+    manifest.write_text(json.dumps(initial_manifest))
+    patch = profile / "cordis.patch.yml"
+    patch.write_text(json.dumps({"mode": "dark", "fontSize": 18}))
+    commands = []
+    failures = set()
+
+    def run(command, **kwargs):
+        assert kwargs["env"]["DSH_HOME"] == str(home)
+        assert kwargs["env"]["ELECTRON_RUN_AS_NODE"] == "1"
+        if command[1] == "-e":
+            input_data = json.loads(kwargs["input"])
+            data = json.loads(input_data["profile"] or "{}")
+            current = {"row": bool(data), "config": bool(data), "preference": data.get("mode")}
+            if input_data["action"] == "apply":
+                data["mode"] = "system"
+            if input_data["action"] == "restore":
+                old = input_data["original"]["preference"]
+                if old is None:
+                    data.pop("mode", None)
+                else:
+                    data["mode"] = old
+            payload = {"current": current, "text": json.dumps(data), "blocked": False, "overridden": False}
+            return subprocess.CompletedProcess(command, 0, json.dumps(payload).encode(), b"")
+        verb, selector, profile_name, action, argument, *flags = command[3:]
+        assert (verb, selector, profile_name) == ("plugin", "--profile", "desktop")
+        assert {"--config.offline=true", "--config.ignore-scripts=true"} <= set(flags)
+        commands.append(action)
+        package = profile / "node_modules" / DSH_BUNDLE
+        state = json.loads(manifest.read_text())
+        if action == "add":
+            archive = Path(argument.removeprefix("file:"))
+            assert archive.parent == profile
+            package.mkdir(parents=True)
+            with tarfile.open(fileobj=io.BytesIO(archive.read_bytes()), mode="r:gz") as tar:
+                for entry in tar.getmembers():
+                    (package / Path(entry.name).name).write_bytes(tar.extractfile(entry).read())
+            state["dependencies"][DSH_BUNDLE] = argument
+            state["dsh"]["profile"]["bundles"].append(DSH_BUNDLE)
+        else:
+            assert action == "remove"
+            assert argument == DSH_BUNDLE
+            for path in package.iterdir():
+                path.unlink()
+            package.rmdir()
+            state["dependencies"].pop(DSH_BUNDLE)
+            state["dsh"]["profile"]["bundles"].remove(DSH_BUNDLE)
+        manifest.write_text(json.dumps(state))
+        return subprocess.CompletedProcess(command, int(action in failures), b"", b"")
+
+    def adapter(instance=None, process="stopped", process_closer=None):
+        return DeepSeekHarnessAdapter(
+            home=home, executable=exe, target_instance=instance, runner=run,
+            process_probe=process if callable(process) else lambda: (process, "fixture"),
+            process_closer=process_closer,
+        )
+
+    return adapter, patch, manifest, commands, failures
+
+
+def _preview(factory, tmp_path, seed="#22C55E"):
+    adapter = factory()
+    result = adapter.detect()
+    assert result.status == "ok"
+    instance = adapter.target_instance()
+    plan = create_plan(seed, [adapter.target], target_instances={adapter.target: instance})
+    save_plan(plan, tmp_path)
+    return load_plan(plan.id, tmp_path), instance
+
+
+def test_first_apply_repeat_and_rollback_preserve_other_settings(harness, tmp_path):
+    factory, patch, manifest, commands, _ = harness
+    plan, instance = _preview(factory, tmp_path)
+    store = TransactionStore(tmp_path / "transactions")
+    target = "deepseek-harness"
+    adapter = factory(instance)
+    assert commands == []
+    first = apply_plan(plan, {target: adapter}, store, confirm=True)
+    assert first.status == TransactionStatus.APPLIED
+    assert commands == ["add"]
+    assert json.loads(patch.read_text()) == {"mode": "system", "fontSize": 18}
+    assert adapter.verify(plan).metadata["rendering_verification"] == "untested"
+
+    next_plan, next_instance = _preview(factory, tmp_path, "#FF4400")
+    second = apply_plan(next_plan, {target: factory(next_instance)}, store, confirm=True)
+    assert second.status == TransactionStatus.APPLIED
+    assert commands == ["add"]
+    assert store.rollback(second.id, {target: factory(next_instance)}).status == TransactionStatus.ROLLED_BACK
+    assert adapter.verify(plan).verified
+    patch.write_text(json.dumps({"mode": "system", "fontSize": 22}))
+    assert store.rollback(first.id, {target: adapter}).status == TransactionStatus.ROLLED_BACK
+    assert commands == ["add", "remove"]
+    assert json.loads(patch.read_text()) == {"mode": "dark", "fontSize": 22}
+    assert not json.loads(manifest.read_text())["dependencies"]
+    assert not list(patch.parent.glob("one-tone-*"))
+
+
+def test_failed_install_compensates_and_live_app_is_skipped(harness, tmp_path):
+    factory, patch, manifest, commands, failures = harness
+    plan, instance = _preview(factory, tmp_path)
+    target = "deepseek-harness"
+    store = TransactionStore(tmp_path / "transactions")
+    live = apply_plan(plan, {target: factory(instance, "running")}, store, confirm=True)
+    assert live.results[target][-1]["status"] == "skipped"
+    assert commands == []
+    failures.add("add")
+    failed = apply_plan(plan, {target: factory(instance)}, store, confirm=True)
+    assert failed.status == TransactionStatus.FAILED
+    assert failed.results[target][-1]["operation"] == "auto_rollback"
+    assert failed.results[target][-1]["verified"]
+    assert commands == ["add", "remove"]
+    assert json.loads(patch.read_text())["mode"] == "dark"
+    assert not json.loads(manifest.read_text())["dependencies"]
+
+
+def test_detect_conflicts_and_requires_frozen_instance(harness, tmp_path):
+    factory, _, manifest, commands, _ = harness
+    state = json.loads(manifest.read_text())
+    state["dsh"]["profile"]["bundles"].append("dsh-any-background")
+    manifest.write_text(json.dumps(state))
+    assert factory().detect().status == "skipped"
+    assert commands == []
+    adapter = build_target_adapters(["deepseek-harness"], tmp_path, {})["deepseek-harness"]
+    assert adapter.detect().status == "skipped"
+
+
+@pytest.mark.parametrize("command", ["preview", "sync"])
+def test_deepseek_harness_is_included_by_default(command):
+    args = _build_parser().parse_args([command, "#22C55E"])
+    assert "deepseek-harness" in _target_names(args.targets)
+
+
+def test_managed_shutdown_runs_only_for_writes(harness, tmp_path):
+    factory, _, _, commands, _ = harness
+    store = TransactionStore(tmp_path / "transactions")
+    plan, instance = _preview(factory, tmp_path)
+    target = "deepseek-harness"
+    process = "running"
+
+    def shutdown():
+        nonlocal process
+        commands.append("shutdown")
+        process = "stopped"
+        return True, "fixture closed"
+
+    adapter = factory(instance, lambda: (process, "fixture"), shutdown)
+    assert adapter.detect().status == "ok"
+    assert not adapter.verify(plan).verified
+    assert commands == []
+    record = apply_plan(plan, {target: adapter}, store, confirm=True)
+    assert record.status == TransactionStatus.APPLIED
+    assert commands == ["shutdown", "add"]
+    assert record.target_metadata[target]["process_shutdown"] == "fixture closed"
+    process = "running"
+    assert adapter.verify(plan).verified
+    assert commands == ["shutdown", "add"]
+    assert store.rollback(record.id, {target: adapter}).status == TransactionStatus.ROLLED_BACK
+    assert commands == ["shutdown", "add", "shutdown", "remove"]
+
+
+def test_shutdown_rechecks_exit_before_writing(harness, tmp_path):
+    factory, _, _, commands, _ = harness
+    plan, instance = _preview(factory, tmp_path)
+    target = "deepseek-harness"
+    store = TransactionStore(tmp_path / "transactions")
+    for process in ("unknown", "running"):
+        requests = []
+
+        def shutdown():
+            requests.append(True)
+            return True, "fixture reports closed, process is still running"
+
+        record = apply_plan(plan, {target: factory(instance, process, shutdown)}, store, confirm=True)
+        assert record.results[target][-1]["status"] == "skipped"
+        assert bool(requests) == (process == "running")
+        assert commands == []
+
+
+@pytest.mark.parametrize("seed", ["#000000", "#FFFFFF", "#FF0000", "#22C55E", "#00FFFF"])
+def test_dsh_palette_contrast(seed):
+    tokens = theme_tokens(create_plan(seed, ["deepseek-harness"]))
+    for mode in ("light", "dark"):
+        for background in ("alias-bg-base", "alias-bg-layer-2", "specific-sidebar-fill"):
+            color = tokens[f"--dsw-{background}"][mode]
+            for field, threshold in (("alias-label-primary", 7), ("alias-label-secondary", 4.5),
+                                     ("alias-state-warn-label", 4.5), ("focus-ring-color", 3)):
+                assert contrast_ratio(tokens[f"--dsw-{field}"][mode], color) >= threshold
+        assert tokens["--dsw-menu-backdrop-filter"][mode] == "none"
+        button_text = tokens["--dsw-alias-label-primary-foreground"][mode]
+        for field in ("alias-brand-primary", "alias-button-primary-hover"):
+            assert contrast_ratio(button_text, tokens[f"--dsw-{field}"][mode]) >= 4.5

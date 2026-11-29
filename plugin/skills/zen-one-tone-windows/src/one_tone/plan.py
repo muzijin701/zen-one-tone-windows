@@ -11,12 +11,13 @@ from typing import Any, Iterable, Mapping
 
 from .palette import REQUIRED_KEYS, generate_mode_palettes, parse_hex_color, validate_mode_coherence, validate_palette
 from .github_copilot_presets import GITHUB_COPILOT_CATALOG_VERSION, GITHUB_COPILOT_PRESETS_BY_NAME, match_github_copilot_preset
+from .dsh_theme import DSH_VERSION
 from .inventory import expected_capabilities
 from .editor_instance import validate_editor_instance
 from .storage import atomic_write_text, validate_safe_component
 
 APPEARANCE_POLICY = {
-    "revision": "2026-11-29.v13",
+    "revision": "2026-11-29.v15",
     "windows.EnableTransparency": 0,
     "windows.taskbar_custom_mode": "shell_dark_preserve_app_mode",
     "windows.single_value_surfaces": "mode_independent_seed_derived_with_idesktopwallpaper",
@@ -27,6 +28,7 @@ APPEARANCE_POLICY = {
     "matlab.contrast_guard": "body>=7.0;syntax>=4.5-across-surface-and-highlights",
     "chrome": "native_preferences_system_following_tonal_spot_clean_ntp_sync_isolated",
     "github-copilot": "preset_matched_system_following_sqlite_field_level",
+    "deepseek-harness": "desktop_profile_system_mode_dual_token_bundle_managed_shutdown",
     "live_process_shutdown": "graceful_3s_then_force_no_relaunch",
     "fonts": "preserve; repair missing ChatGPT fonts tables only",
     "app_mode_auto_colorization_high_contrast": "preserve",
@@ -227,6 +229,8 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
         raise PlanIntegrityError(f"Plan is missing frozen chrome target instance for {plan_id}")
     if "github-copilot" in payload["targets"] and "github-copilot" not in target_instances:
         raise PlanIntegrityError(f"Plan is missing frozen github-copilot target instance for {plan_id}")
+    if "deepseek-harness" in payload["targets"] and "deepseek-harness" not in target_instances:
+        raise PlanIntegrityError(f"Plan is missing frozen deepseek-harness target instance for {plan_id}")
     for target, instance in target_instances.items():
         validate_safe_component(target, "target")
         if target not in payload["targets"] or not isinstance(instance, dict):
@@ -244,6 +248,7 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
             else ("settings_path", "release") if target == "matlab"
             else ("preferences_path", "profile") if target == "chrome"
             else ("data_db_path", "preset_name") if target == "github-copilot"
+            else ("home", "executable") if target == "deepseek-harness"
             else ("executable", "settings_path", "extensions_dir")
         )
         if target not in {"vscode", "trae", "antigravity-ide"} and status == "ok" and any(not isinstance(instance.get(key), str) for key in required_instance_keys):
@@ -264,6 +269,14 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
             schema_version = instance.get("schema_version")
             if type(schema_version) is not int or schema_version != 6:
                 raise PlanIntegrityError(f"Plan github-copilot schema_version is invalid for {plan_id}")
+        if target == "deepseek-harness" and status == "ok":
+            if (
+                not all(Path(instance[key]).is_absolute() for key in required_instance_keys)
+                or instance.get("version") != DSH_VERSION
+                or type(instance.get("install_bundle")) is not bool
+                or not re.fullmatch(r"[a-f0-9]{64}", str(instance.get("bundle_sha256", "")))
+            ):
+                raise PlanIntegrityError(f"Plan deepseek-harness instance is invalid for {plan_id}")
         if target == "matlab" and status == "ok":
             if not Path(str(instance["settings_path"])).is_absolute():
                 raise PlanIntegrityError(f"Plan matlab settings_path must be absolute for {plan_id}")

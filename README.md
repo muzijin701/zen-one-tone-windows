@@ -4,7 +4,8 @@
 
 用一个主色（Seed Color）统一你的 Windows 桌面、壁纸和常用软件外观，目前包含唯一插件 `zen-one-tone-windows`。
 
-- **支持应用**：Windows 桌面与壁纸、Windows Terminal、VS Code、TRAE、Antigravity IDE、ChatGPT App、Antigravity、MATLAB（`>= R2025a`）、Chrome、GitHub Copilot 桌面端（`github-copilot`）。
+- **支持应用**：Windows 桌面与壁纸、Windows Terminal、VS Code、TRAE、Antigravity IDE、ChatGPT App、Antigravity、MATLAB（`>= R2025a`）、Chrome、GitHub Copilot 桌面端（`github-copilot`）、官方 Windows 版 DeepSeek Harness（`deepseek-harness`，`0.2.2-rc.5`）。
+- **DeepSeek Harness** 随默认同步处理。首次应用安装主题组件，下次启动时按系统浅深模式配色。写入前会尝试关闭 Harness，3 秒后仍在运行则强制结束。
 - **支持系统**：Windows 10 22H2+（build `>= 19045`）和 Windows 11 22H2+（build `>= 22621`）；Cursor 暂不在主题支持列表中。
 
 ## 1. 安装与更新
