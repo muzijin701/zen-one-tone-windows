@@ -474,3 +474,90 @@ def test_chrome_cli_preview_apply_verify_rollback_round_trip(tmp_path, capsys, m
     assert restored["bookmark_bar"] == {"show_on_all_tabs": True}
     assert restored["extensions"]["theme"] == {"id": "old-ext", "pack": "C:\\old"}
     assert "browser" not in restored
+
+
+def test_github_copilot_cli_preview_apply_verify_rollback_round_trip(tmp_path, capsys, monkeypatch):
+    import contextlib
+    import sqlite3
+    from one_tone.cli import DEFAULT_TARGETS
+
+    assert "github-copilot" in DEFAULT_TARGETS
+
+    db_path = tmp_path / ".copilot" / "data.db"
+    db_path.parent.mkdir(parents=True)
+    initial_state = {
+        "state": {
+            "themeName": "GitHub",
+            "mode": "dark",
+            "colorMode": "default",
+            "highContrast": False,
+            "colorVisionProfile": "none",
+            "recentThemes": [],
+            "codeFontScale": 100,
+            "uiFontScale": 105,
+            "showPointerOnHover": False,
+            "terminalMode": "dark",
+        },
+        "version": 6,
+    }
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute("CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)")
+        conn.execute(
+            "INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
+            ("theme-settings-v2", json.dumps(initial_state), "2026-11-29T09:00:00.000Z"),
+        )
+        conn.commit()
+
+    monkeypatch.setenv("ONE_TONE_GITHUB_COPILOT_DATA_DB", str(db_path))
+    monkeypatch.setattr("one_tone.adapters.github_copilot.probe_github_copilot_process", lambda: ("stopped", "test"))
+
+    plans_dir = tmp_path / "plans"
+    tx_dir = tmp_path / "transactions"
+    state_dir = tmp_path / "state"
+
+    assert main([
+        "preview", "#22C55E", "--targets", "github-copilot",
+        "--plans-dir", str(plans_dir),
+        "--transactions-dir", str(tx_dir),
+        "--state-dir", str(state_dir),
+        "--output", "json",
+    ]) == 0
+    preview_payload = json.loads(capsys.readouterr().out)
+    plan_id = preview_payload["plan_id"]
+    assert preview_payload["target_instances"]["github-copilot"]["preset_name"] == "Django Reborn Again"
+
+    assert main([
+        "apply", plan_id, "--confirm",
+        "--plans-dir", str(plans_dir),
+        "--transactions-dir", str(tx_dir),
+        "--state-dir", str(state_dir),
+        "--output", "json",
+    ]) == 0
+    apply_payload = json.loads(capsys.readouterr().out)
+    assert apply_payload["status"] == "PARTIAL"
+    assert apply_payload["targets"][0]["status"] == "partial"
+
+    assert main([
+        "verify", plan_id,
+        "--plans-dir", str(plans_dir),
+        "--state-dir", str(state_dir),
+        "--output", "json",
+    ]) == 0
+    verify_payload = json.loads(capsys.readouterr().out)
+    assert verify_payload["status"] == "partial"
+    assert verify_payload["targets"][0]["verified"] is True
+
+    assert main([
+        "rollback", "--latest",
+        "--transactions-dir", str(tx_dir),
+        "--state-dir", str(state_dir),
+        "--output", "json",
+    ]) == 0
+    rb_payload = json.loads(capsys.readouterr().out)
+    assert rb_payload["status"] == "ROLLED_BACK"
+
+    with contextlib.closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as conn:
+        restored = json.loads(conn.execute("SELECT value FROM app_state WHERE key = 'theme-settings-v2'").fetchone()[0])
+    assert restored["state"]["themeName"] == "GitHub"
+    assert restored["state"]["mode"] == "dark"
+    assert restored["state"]["uiFontScale"] == 105

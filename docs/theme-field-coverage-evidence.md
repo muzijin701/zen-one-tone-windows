@@ -1,7 +1,7 @@
 # 主题字段实施证据（摘要与基线索引）
 
 > [!NOTE]
-> 本文档自 `2026-11-25` 起同步更新至当前基线（Appearance policy `2026-11-25.v12` / Field inventory `2026-11-25.v6`）。本记录区分公开清单、安装版本能力、配置回读与真实渲染；配置 `verified` 不等同于视觉渲染验收。
+> 本文档自 `2026-11-29` 起同步更新至当前基线（Appearance policy `2026-11-29.v13` / Field inventory `2026-11-29.v7`）。本记录区分公开清单、安装版本能力、配置回读与真实渲染；配置 `verified` 不等同于视觉渲染验收。
 
 ## 固定来源与适用性
 
@@ -14,10 +14,11 @@
 | ChatGPT App | 已验证 `chatgpt-app-config-v1` TOML 运行时 schema | `appearanceTheme=system`；双模式主题表、`contrast=100`、`opaqueWindows=true`、`fonts` 表修复及三项 `semanticColors`；Plan 冻结 `config_path` 并原子回滚 |
 | Antigravity | 已验证 `verified-antigravity-config-v1`（`config.json` + `app_storage.json`） | `THEME_MODE_INHERIT`、双模式 `customThemeSeeds*` 与模式无关 `hubSurfaceBackgroundColor`；支持字段级原子回滚 |
 | MATLAB | MATLAB `>= R2025a`（实测 `R2026a`）`matlab.mlsettings` OPC ZIP（`verified-matlab-mlsettings-v1`） | `MATLABTheme=System`、双模式 `DesktopColors`/`SyntaxHighlightingColors` 与 Light RGB 镜像；不改安装包 `themes.json`，窗口 Chrome 报 `unsupported`/`partial` |
+| GitHub Copilot desktop app | `github.exe` v1.5.0 Tauri 包内置 59 套双模式预设与 `~/.copilot/data.db` `app_state`（`verified-github-copilot-app-state-v6`） | OKLCH 匹配冻结预设名；仅更新 `theme-settings-v2`（`version=6`）的 `themeName`/`mode="system"`/`terminalMode="system"` 与 `native-first-paint-theme-v1`；保留无障碍/字体与全部业务表，`custom.seedPalette` 标 `unsupported`（报 `partial`） |
 
 ## 安全策略与验证说明
 
-- `Appearance policy 2026-11-25.v12`、双模式 Palette、冻结实例与字段能力共同纳入 Plan Hash；旧版 Plan 须经 Preview 重建，而历史事务 Rollback 保持独立。
-- `chrome` 与 `matlab` 在写操作阶段采用 `Managed process shutdown`（先温和关闭 3 秒再强杀、写完不自动重开），并由入口与 `os.replace` 前二次 fail-closed `Live-process write guard` 复核退出。
+- `Appearance policy 2026-11-29.v13`、双模式 Palette、冻结实例与字段能力共同纳入 Plan Hash；旧版 Plan 须经 Preview 重建，而历史事务 Rollback 保持独立。
+- `chrome`、`matlab` 与 `github-copilot` 在写操作阶段采用 `Managed process shutdown`（先温和关闭 3 秒再强杀、写完不自动重开），并由入口与提交/`os.replace` 前二次 fail-closed `Live-process write guard` 复核退出。
 - 实心窗口策略不把编辑器装饰叠层机械改为不透明；文字按真实合成背景验算。
 - 真实 Windows 桌面渲染、TRAE/Antigravity IDE 私有 AI 面板、MATLAB 工具条 Chrome、Chrome 内部 Material 3 派生色阶、ChatGPT App 内嵌终端与真实 SSH 仍以 `rendering_verification = untested` 报告，需结合人工视觉验收（详见 [测试说明](testing.md)）。

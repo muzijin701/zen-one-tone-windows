@@ -14,6 +14,7 @@ from .adapters import (
     AntigravityAdapter,
     ChromeAdapter,
     CodexAdapter,
+    GitHubCopilotAdapter,
     MatlabAdapter,
     TerminalAdapter,
     UnsupportedAdapter,
@@ -27,6 +28,7 @@ from .adapters.matlab import _generated_values as _matlab_generated_values
 from .adapters.windows import WindowsDesktopBackend, WindowsRegistryBackend
 from .adapters.chrome import _generated_values as _chrome_generated_values
 from .adapters.codex import _theme_updates
+from .adapters.github_copilot import _generated_values as _github_copilot_generated_values
 from .adapters.windows import _theme_registry_values
 from .adapters.vscode_family import build_theme_json
 from .field_mappings import TERMINAL_APPEARANCE_FIELDS, TERMINAL_FIELD_MAPPINGS
@@ -36,7 +38,7 @@ from .plan import Plan, PlanIntegrityError, create_plan, load_plan, save_plan
 from .storage import json_safe
 from .transaction import TransactionStatus, TransactionStore, apply_plan, verify_plan
 
-DEFAULT_TARGETS = ("windows", "terminal", "vscode", "trae", "antigravity-ide", "chatgpt-app", "antigravity", "matlab", "chrome")
+DEFAULT_TARGETS = ("windows", "terminal", "vscode", "trae", "antigravity-ide", "chatgpt-app", "antigravity", "matlab", "chrome", "github-copilot")
 
 
 def _default_runtime_dir() -> Path:
@@ -270,6 +272,11 @@ def build_target_adapters(targets, state_dir: Path, target_instances: dict[str, 
         if target_instances is not None
         else None
     )
+    github_copilot_instance = (
+        target_instances.get("github-copilot", {"status": "skipped", "reason": "GitHub Copilot target instance missing from Plan"})
+        if target_instances is not None
+        else None
+    )
     app_mode = detect_windows_app_mode()
     registry = {}
     for target in targets:
@@ -304,6 +311,12 @@ def build_target_adapters(targets, state_dir: Path, target_instances: dict[str, 
                 target_instance=chrome_instance,
                 localappdata=localappdata,
             )
+        elif target == "github-copilot":
+            registry[target] = GitHubCopilotAdapter(
+                target_instance=github_copilot_instance,
+                userprofile=userprofile,
+                app_mode=app_mode,
+            )
         else:
             registry[target] = UnsupportedAdapter(target)
     return registry
@@ -317,6 +330,8 @@ def _preview_values(plan: Plan, target: str) -> dict[str, Any]:
             generated = build_theme_json(plan, "One Tone", mode, baseline=plan.target_instances.get(target, {}).get("color_baseline", ""))["colors"]
         elif target == "chrome":
             generated = _chrome_generated_values(plan)
+        elif target == "github-copilot":
+            generated = _github_copilot_generated_values(plan)
         elif target == "chatgpt-app":
             generated = {f"{table.removeprefix('desktop.')}.{key}": value for table, entries in _theme_updates(plan.palettes).items() for key, value in entries.items()}
             generated["appearanceTheme"] = "system"

@@ -41,7 +41,7 @@ def test_field_inventory_keeps_evidence_and_visual_region_details():
     assert field["technical_field"]
     assert field["official_source"] == "verified-chrome-preferences-v1"
     assert field["version_baseline"]
-    assert field["inventory_version"] == "2026-11-25.v6"
+    assert field["inventory_version"] == "2026-11-29.v7"
     assert field["capability_status"] == "supported"
 
     terminal_groups = inventory_groups("terminal")
@@ -96,3 +96,17 @@ def test_chatgpt_app_inventory_includes_theme_structure_and_chrome_settings():
     assert fields["appearanceDarkChromeTheme.fonts"]["field_category"] == "theme_structure"
     assert fields["appearanceLightChromeTheme.opaqueWindows"]["field_category"] == "display_property"
     assert fields["appearanceDarkChromeTheme.contrast"]["field_category"] == "display_property"
+
+
+def test_github_copilot_inventory_marks_custom_seed_unsupported_and_preserves_a11y():
+    from one_tone.inventory import field_inventory_for
+
+    fields = {entry["technical_field"]: entry for entry in field_inventory_for("github-copilot")}
+
+    assert fields["app_state.theme-settings-v2.state.themeName"]["capability_status"] == "supported"
+    assert fields["app_state.theme-settings-v2.state.mode"]["capability_status"] == "supported"
+    assert fields["app_state.theme-settings-v2.state.terminalMode"]["capability_status"] == "supported"
+    assert fields["app_state.native-first-paint-theme-v1"]["capability_status"] == "supported"
+    assert fields["app_state.theme-settings-v2.state.highContrast"]["capability_status"] == "not-applicable"
+    assert fields["app_state.theme-settings-v2.state.uiFontScale"]["capability_status"] == "not-applicable"
+    assert fields["custom.seedPalette"]["capability_status"] == "unsupported"

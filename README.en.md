@@ -4,7 +4,7 @@
 
 Unify your Windows desktop, wallpaper, and everyday app themes around a single Seed Color. Currently ships the `zen-one-tone-windows` plugin and Skill.
 
-- **Supported targets**: Windows desktop and wallpaper, Windows Terminal, VS Code, TRAE, Antigravity IDE, ChatGPT App, Antigravity, MATLAB (`>= R2025a`), and Chrome.
+- **Supported targets**: Windows desktop and wallpaper, Windows Terminal, VS Code, TRAE, Antigravity IDE, ChatGPT App, Antigravity, MATLAB (`>= R2025a`), Chrome, and GitHub Copilot desktop app (`github-copilot`).
 - **Supported OS**: Windows 10 22H2+ (build `>= 19045`) and Windows 11 22H2+ (build `>= 22621`). Cursor is not supported as a theme target.
 
 ## 1. Install and update
@@ -69,8 +69,9 @@ Use $zen-one-tone-windows to unify my computer theme with green #22C55E.
 
 - **Windows accent color and wallpaper**: Confirmed apply updates per-monitor wallpapers, disables transparency effects, and activates Windows Custom Mode (Dark Shell while preserving your Light/Dark app mode) so the taskbar accent color stays natively enabled; single-value desktop surfaces (wallpapers, fallback background, inactive title bar, and Shell accents) use mode-independent Seed-derived tones so toggling app Light/Dark mode keeps them consistent without re-running `sync`, and rollback restores the previous settings. Turning off Windows "Automatically pick an accent color from my background" is still recommended.
 - **Chrome native dynamic theme**: One-Tone writes your Seed Color (`kTonalSpot`) directly into the active Google Chrome profile's `Preferences` with system Light/Dark following enabled, clears custom New Tab Page backgrounds, and automatically isolates theme sync (`sync.themes = false`, preserving bookmarks/passwords/extensions sync and restoring sync preferences on rollback) when Chrome Sync is active—no manual `chrome://extensions` or Customize Chrome resets required. During `sync`, `apply`, and `rollback`, running Chrome processes are closed automatically (graceful close up to 3s, then force termination without auto-relaunch), so save any unsubmitted browser work first.
-- **Light/Dark modes and terminal**: Windows Terminal, VS Code, TRAE, Antigravity IDE, ChatGPT App, Antigravity, MATLAB (`>= R2025a`), and Chrome follow your Windows app Light/Dark mode automatically. When PowerShell 7 (`pwsh`) is installed, Terminal sessions also adapt PSReadLine prediction and syntax colors to the active mode.
+- **Light/Dark modes and terminal**: Windows Terminal, VS Code, TRAE, Antigravity IDE, ChatGPT App, Antigravity, MATLAB (`>= R2025a`), Chrome, and GitHub Copilot desktop app follow your Windows app Light/Dark mode automatically. When PowerShell 7 (`pwsh`) is installed, Terminal sessions also adapt PSReadLine prediction and syntax colors to the active mode.
 - **MATLAB notes**: MATLAB harmonizes editor, command window, workspace, and syntax colors without modifying installation bundle chrome (reported as `partial`), preserving `GraphicsTheme` and feature toggles. During `sync`, `apply`, and `rollback`, running MATLAB processes are closed automatically (graceful close up to 3s, then force termination without auto-relaunch), so save unsaved scripts or workspace state beforehand.
+- **GitHub Copilot desktop app notes**: Covers the standalone GitHub Copilot desktop app (`github-copilot`, excluding Copilot CLI). One-Tone matches the visually closest dual-mode built-in preset (honestly reported as `partial` since the app does not support arbitrary custom palettes) while preserving accessibility settings, font scales, and all session data; running GitHub Copilot processes are closed automatically before writes (graceful close up to 3s, then force termination without auto-relaunch).
 - **Personal settings preserved**: Fonts and unrelated settings stay untouched. Unsupported fields in older app versions are left unchanged and reported as `partial`.
 
 ## Repository layout and development

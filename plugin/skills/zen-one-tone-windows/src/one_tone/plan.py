@@ -10,12 +10,13 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from .palette import REQUIRED_KEYS, generate_mode_palettes, parse_hex_color, validate_mode_coherence, validate_palette
+from .github_copilot_presets import GITHUB_COPILOT_CATALOG_VERSION, GITHUB_COPILOT_PRESETS_BY_NAME, match_github_copilot_preset
 from .inventory import expected_capabilities
 from .editor_instance import validate_editor_instance
 from .storage import atomic_write_text, validate_safe_component
 
 APPEARANCE_POLICY = {
-    "revision": "2026-11-25.v12",
+    "revision": "2026-11-29.v13",
     "windows.EnableTransparency": 0,
     "windows.taskbar_custom_mode": "shell_dark_preserve_app_mode",
     "windows.single_value_surfaces": "mode_independent_seed_derived_with_idesktopwallpaper",
@@ -25,6 +26,7 @@ APPEARANCE_POLICY = {
     "matlab.MATLABTheme": "System",
     "matlab.contrast_guard": "body>=7.0;syntax>=4.5-across-surface-and-highlights",
     "chrome": "native_preferences_system_following_tonal_spot_clean_ntp_sync_isolated",
+    "github-copilot": "preset_matched_system_following_sqlite_field_level",
     "live_process_shutdown": "graceful_3s_then_force_no_relaunch",
     "fonts": "preserve; repair missing ChatGPT fonts tables only",
     "app_mode_auto_colorization_high_contrast": "preserve",
@@ -112,7 +114,20 @@ def create_plan(
     coherence_errors = validate_mode_coherence(normalized_seed, palettes)
     if coherence_errors:
         raise ValueError("Generated palettes failed Mode coherence validation: " + "; ".join(coherence_errors))
-    capabilities = expected_capabilities(normalized_targets, target_instances)
+    normalized_instances = {
+        target: dict(instance)
+        for target, instance in (target_instances or {}).items()
+    }
+    if "github-copilot" in normalized_targets:
+        copilot_instance = normalized_instances.get("github-copilot")
+        if isinstance(copilot_instance, dict) and copilot_instance.get("status") == "ok":
+            matched_preset, matched_score = match_github_copilot_preset(normalized_seed)
+            copilot_instance["preset_name"] = matched_preset.name
+            copilot_instance["preset_score"] = matched_score
+            copilot_instance["preset_catalog_version"] = GITHUB_COPILOT_CATALOG_VERSION
+            copilot_instance["light_bg"] = matched_preset.light_bg
+            copilot_instance["dark_bg"] = matched_preset.dark_bg
+    capabilities = expected_capabilities(normalized_targets, normalized_instances)
     payload = {
         "id": safe_plan_id,
         "seed_color": normalized_seed,
@@ -120,10 +135,7 @@ def create_plan(
         "targets": list(normalized_targets),
         "palettes": palettes,
         "field_capabilities": capabilities,
-        "target_instances": {
-            target: dict(instance)
-            for target, instance in (target_instances or {}).items()
-        },
+        "target_instances": normalized_instances,
         "created_at": timestamp,
         "appearance_policy": dict(APPEARANCE_POLICY),
     }
@@ -213,6 +225,8 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
         raise PlanIntegrityError(f"Plan is missing frozen matlab target instance for {plan_id}")
     if "chrome" in payload["targets"] and "chrome" not in target_instances:
         raise PlanIntegrityError(f"Plan is missing frozen chrome target instance for {plan_id}")
+    if "github-copilot" in payload["targets"] and "github-copilot" not in target_instances:
+        raise PlanIntegrityError(f"Plan is missing frozen github-copilot target instance for {plan_id}")
     for target, instance in target_instances.items():
         validate_safe_component(target, "target")
         if target not in payload["targets"] or not isinstance(instance, dict):
@@ -229,6 +243,7 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
             else ("config_path",) if target == "chatgpt-app"
             else ("settings_path", "release") if target == "matlab"
             else ("preferences_path", "profile") if target == "chrome"
+            else ("data_db_path", "preset_name") if target == "github-copilot"
             else ("executable", "settings_path", "extensions_dir")
         )
         if target not in {"vscode", "trae", "antigravity-ide"} and status == "ok" and any(not isinstance(instance.get(key), str) for key in required_instance_keys):
@@ -241,6 +256,14 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
                 raise PlanIntegrityError(f"Plan chrome preferences_path must be absolute for {plan_id}")
             if not str(instance["profile"]).strip():
                 raise PlanIntegrityError(f"Plan chrome profile is invalid for {plan_id}")
+        if target == "github-copilot" and status == "ok":
+            if not Path(str(instance["data_db_path"])).is_absolute():
+                raise PlanIntegrityError(f"Plan github-copilot data_db_path must be absolute for {plan_id}")
+            if str(instance["preset_name"]) not in GITHUB_COPILOT_PRESETS_BY_NAME:
+                raise PlanIntegrityError(f"Plan github-copilot preset_name is invalid for {plan_id}")
+            schema_version = instance.get("schema_version")
+            if type(schema_version) is not int or schema_version != 6:
+                raise PlanIntegrityError(f"Plan github-copilot schema_version is invalid for {plan_id}")
         if target == "matlab" and status == "ok":
             if not Path(str(instance["settings_path"])).is_absolute():
                 raise PlanIntegrityError(f"Plan matlab settings_path must be absolute for {plan_id}")

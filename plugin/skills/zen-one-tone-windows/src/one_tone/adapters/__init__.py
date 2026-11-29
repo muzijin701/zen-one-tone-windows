@@ -2,6 +2,7 @@ from .antigravity import AntigravityAdapter
 from .base import AdapterResult, AdapterStatus, ThemeAdapter, UnsupportedAdapter
 from .chrome import ChromeAdapter
 from .codex import CodexAdapter
+from .github_copilot import GitHubCopilotAdapter
 from .matlab import MatlabAdapter
 from .terminal import TerminalAdapter
 from ..editor_instance import EditorSpec
@@ -15,6 +16,7 @@ __all__ = [
     "ChromeAdapter",
     "CodexAdapter",
     "EditorSpec",
+    "GitHubCopilotAdapter",
     "MatlabAdapter",
     "TerminalAdapter",
     "ThemeAdapter",

@@ -103,6 +103,12 @@ FIELD_INVENTORY: dict[str, tuple[str, ...]] = {
         "matlab.editor.displaysettings.HighlightCurrentLineColor",
         "matlab.editor.displaysettings.linelimit.LineColor",
     ),
+    "github-copilot": (
+        "app_state.theme-settings-v2.state.themeName",
+        "app_state.theme-settings-v2.state.mode",
+        "app_state.theme-settings-v2.state.terminalMode",
+        "app_state.native-first-paint-theme-v1",
+    ),
 }
 
 for _target in ("terminal", "vscode", "trae", "antigravity-ide"):
@@ -121,6 +127,16 @@ PRESERVED_FIELDS = {
     "chatgpt-app": ("ui.fontSize", "ui.translucentSidebar", "embedded_terminal.ansi", "embedded_terminal.minimumContrastRatio"),
     "antigravity": ("userSettings.unrelated",),
     "matlab": ("matlab.appearance.figure.GraphicsTheme", "matlab.fonts", "matlab.editor.toggles", "desktop.chrome"),
+    "github-copilot": (
+        "app_state.theme-settings-v2.state.highContrast",
+        "app_state.theme-settings-v2.state.colorMode",
+        "app_state.theme-settings-v2.state.colorVisionProfile",
+        "app_state.theme-settings-v2.state.uiFontScale",
+        "app_state.theme-settings-v2.state.codeFontScale",
+        "app_state.theme-settings-v2.state.showPointerOnHover",
+        "app_state.theme-settings-v2.state.recentThemes",
+        "custom.seedPalette",
+    ),
 }
 PRESERVED_FIELDS["trae"] = (*PRESERVED_FIELDS["vscode"], "private.aiPanel.colors")
 PRESERVED_FIELDS["antigravity-ide"] = (*PRESERVED_FIELDS["vscode"], "private.aiPanel.colors")
@@ -139,6 +155,7 @@ _SOURCES = {
     "antigravity": "verified-antigravity-config-v1",
     "chrome": "verified-chrome-preferences-v1",
     "matlab": "verified-matlab-mlsettings-v1",
+    "github-copilot": "verified-github-copilot-app-state-v6",
 }
 _BASELINES = {
     "windows": "Windows 10 22H2 / Windows 11 22H2",
@@ -150,8 +167,9 @@ _BASELINES = {
     "antigravity": "verified Antigravity 2.0 config.json and app_storage.json schema",
     "chrome": "Google Chrome Windows desktop Preferences (verified on Chrome 158)",
     "matlab": "MATLAB >= R2025a Web desktop (verified on R2026a matlab.mlsettings)",
+    "github-copilot": "GitHub Copilot desktop app v1.5.0 (59 bundled dual-mode presets; ~/.copilot/data.db app_state schema v6)",
 }
-_INVENTORY_VERSION = "2026-11-25.v6"
+_INVENTORY_VERSION = "2026-11-29.v7"
 
 _REFERENCE_THEMES = {
     "windows": "Windows user-visible color settings",
@@ -163,6 +181,7 @@ _REFERENCE_THEMES = {
     "antigravity": "Antigravity 2.0 customThemeSeedsLight / customThemeSeedsDark",
     "chrome": "Chrome built-in Material 3 dynamic theme (kTonalSpot, System scheme)",
     "matlab": "MATLAB R2026a built-in Light and Dark desktop color palettes",
+    "github-copilot": "GitHub Copilot built-in 59-preset dual-mode catalog",
 }
 _EVIDENCE_SOURCES = {
     "windows": "verified registry mechanism; high contrast uses official SPI_GETHIGHCONTRAST",
@@ -174,6 +193,7 @@ _EVIDENCE_SOURCES = {
     "antigravity": "verified Antigravity runtime config and storage schema",
     "chrome": "verified Chrome 158 Preferences runtime schema and Chromium ThemeService source",
     "matlab": "verified MATLAB R2026a mlsettings runtime schema and MathWorks matlab.colors docs",
+    "github-copilot": "verified GitHub Copilot v1.5.0 Tauri bundle and ~/.copilot/data.db app_state schema",
 }
 _LIST_SELECTION_FIELDS = frozenset({
     "list.activeselectionbackground",
@@ -253,6 +273,8 @@ def _field_region(target: str, name: str) -> str:
         if "desktopcolors" in lowered or "appearance" in lowered or name == "matlab.fonts":
             return "MATLAB desktop"
         return "MATLAB syntax & tools"
+    if target == "github-copilot":
+        return "GitHub Copilot desktop"
     return target
 
 
@@ -301,7 +323,7 @@ def field_inventory_for(target: str) -> tuple[dict[str, str], ...]:
         mapping = mappings.get(name)
         preserved = name in PRESERVED_FIELDS.get(target, ())
         capability = (
-            "unsupported" if name in {"window.opacity", "ui.fontSize", "ui.translucentSidebar", "embedded_terminal.ansi", "embedded_terminal.minimumContrastRatio", "private.aiPanel.colors", "desktop.chrome"}
+            "unsupported" if name in {"window.opacity", "ui.fontSize", "ui.translucentSidebar", "embedded_terminal.ansi", "embedded_terminal.minimumContrastRatio", "private.aiPanel.colors", "desktop.chrome", "custom.seedPalette"}
             else "not-applicable" if preserved
             else color_statuses.get(name, "unsupported") if target in {"vscode", "trae", "antigravity-ide"}
             else "supported"
@@ -332,6 +354,10 @@ def field_inventory_for(target: str) -> tuple[dict[str, str], ...]:
                         "sync.keep_everything_synced",
                         "sync.themes",
                         "sync.data_type_status_for_sync_to_signin.themes",
+                        "app_state.theme-settings-v2.state.themeName",
+                        "app_state.theme-settings-v2.state.mode",
+                        "app_state.theme-settings-v2.state.terminalMode",
+                        "app_state.native-first-paint-theme-v1",
                     } or name.endswith(".accentSource") or any(token in name.casefold() for token in ("display", "prevalence", "contrast", "opaquewindows", "adjustindistinguishablecolors"))
                     else "color"
                 ),

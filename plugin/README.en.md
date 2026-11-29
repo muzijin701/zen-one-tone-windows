@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-Distributes the self-contained `zen-one-tone-windows` Skill for Windows 10 22H2+ and Windows 11 22H2+: unify Windows desktop, wallpaper, Windows Terminal, VS Code, TRAE, Antigravity IDE, ChatGPT App, Antigravity, MATLAB (`>= R2025a`), and Chrome around a single Seed Color. Cursor is not supported as a theme target.
+Distributes the self-contained `zen-one-tone-windows` Skill for Windows 10 22H2+ and Windows 11 22H2+: unify Windows desktop, wallpaper, Windows Terminal, VS Code, TRAE, Antigravity IDE, ChatGPT App, Antigravity, MATLAB (`>= R2025a`), Chrome, and GitHub Copilot desktop app around a single Seed Color. Cursor is not supported as a theme target.
 
 ## Install and use
 
@@ -28,5 +28,5 @@ uv run --project . one-tone --help
 
 - **Preview, backup, and rollback**: `preview` creates a read-only plan; `apply` snapshots each target before modifying it and automatically compensates failed targets. Undo anytime with `rollback --latest`.
 - **Personal settings preserved**: Fonts and unrelated preferences remain untouched. Turn off Windows "Automatically pick an accent color from my background" if Windows overrides the fixed accent color.
-- **Chrome native dynamic theme**: Writes your Seed Color (`kTonalSpot`) into the active Google Chrome profile's `Preferences` with automatic Light/Dark system following, clears custom New Tab Page backgrounds, and automatically isolates theme sync while preserving other synced data types (restored on rollback; no unpacked extensions required). Running Chrome/MATLAB processes are automatically closed (graceful close up to 3s, then force termination without auto-relaunch) before writes.
+- **Chrome native dynamic theme**: Writes your Seed Color (`kTonalSpot`) into the active Google Chrome profile's `Preferences` with automatic Light/Dark system following, clears custom New Tab Page backgrounds, and automatically isolates theme sync while preserving other synced data types (restored on rollback; no unpacked extensions required). Running Chrome, MATLAB, and GitHub Copilot desktop processes are automatically closed (graceful close up to 3s, then force termination without auto-relaunch) before writes; GitHub Copilot desktop uses closest dual-mode preset matching and preserves accessibility and session data.
 - **Self-contained runtime**: This Skill runs independently of the repository root. See the [target matrix](skills/zen-one-tone-windows/references/targets.md) and [testing guide](../docs/testing.md) for details.
