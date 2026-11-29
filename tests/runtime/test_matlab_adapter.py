@@ -706,6 +706,40 @@ def test_matlab_rejects_is_vector_true_color_map_without_overwriting(tmp_path):
     assert settings_path.read_bytes() == original_bytes
 
 
+def test_programmingtools_rgb_with_scalar_flag_applies_verifies_and_rolls_back(tmp_path):
+    group = "/settingstree/matlab/colors/programmingtools"
+    names = (
+        "AutofixHighlightColor", "CodeAnalyzerInfoColor", "CodeAnalyzerWarningColor",
+        "VariableHighlightColor", "VariablesWithSharedScopeColor",
+    )
+    original = [
+        {"name": name, "hasValue": True, "isVector": False,
+         "value": json.dumps({"mwdata": [17, 34, 51], "mwsize": [1, 3], "mwtype": "int32"})}
+        for name in names
+    ]
+    path = _make_mlsettings(tmp_path / "R2026a" / "matlab.mlsettings", extra_groups={
+        group: {"path": group, "attributes": {"groupName": "programmingtools"}, "settings": original}
+    })
+    adapter = MatlabAdapter(settings_path=path, is_running_fn=lambda: False)
+    assert adapter.detect().status == "partial"
+    plan = create_plan("#22C55E", ["matlab"], target_instances={"matlab": adapter.target_instance()})
+    store = TransactionStore(tmp_path / "transactions")
+    transaction = apply_plan(plan, {"matlab": adapter}, store, confirm=True)
+    assert transaction.status == TransactionStatus.PARTIAL
+    assert adapter.verify(plan).verified
+    applied = _read_group(path, group)
+    assert all(item["isVector"] is False for item in applied["settings"])
+    assert any(json.loads(item["value"])["mwdata"] != [17, 34, 51] for item in applied["settings"])
+    assert store.rollback(transaction.id, {"matlab": adapter}).status == TransactionStatus.ROLLED_BACK
+    assert _read_group(path, group)["settings"] == original
+
+    corrupted = _read_group(path, group)
+    corrupted["settings"][0]["value"] = json.dumps({"mwdata": [17], "mwsize": [1, 1], "mwtype": "int32"})
+    _replace_zip_entry(path, f"fsroot{group}/settings.json", json.dumps(corrupted))
+    assert adapter.detect().status == "skipped"
+    assert "Corrupted RGB vector" in adapter.detect().message
+
+
 def test_matlab_rejects_invalid_release_in_archive_xml_and_in_plan(tmp_path):
     """P2: Invalid <release> in XML must not fall back to folder name, and invalid release in Plan must be rejected."""
     bad_rel_path = _make_mlsettings(tmp_path / "R2026a" / "matlab.mlsettings", release="INVALID_REL")

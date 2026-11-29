@@ -18,6 +18,8 @@
 
 ## 字段和版本证据
 
+MATLAB R2026a 的五项 Programming Tools 颜色镜像允许 `isVector = false`，有效值仍须符合现有的 `1×3 int32` RGB 编码。Apply 保留原有标记，Verify 核对 RGB 值。DeepSeek Harness 校验已安装组件和归档内的文件内容，允许不同 Python 版本生成的 gzip 包装。
+
 Field inventory `2026-11-29.v7` 与生成器共享显式字段映射，区分 color、font、display_property 和 theme_structure；逐项显示处理策略、来源、版本、适用条件、实际 capability 和生成值。能力为 supported、unsupported、not-applicable、applied、verified 或 failed。保留字体不等于生成字体值；App fonts 的空表修复属于结构修复。
 
 公开编辑器清单固定为 [vscode-docs commit 8889b05](https://github.com/microsoft/vscode-docs/blob/8889b0542cb2144fb53f5f53bd19c1395e2d9fa1/api/references/theme-color.md) 的 971 项。与 [1.107.1](https://github.com/microsoft/vscode/tree/1.107.1) / [1.140.0](https://github.com/microsoft/vscode/tree/1.140.0) 源码 registerColor、ANSI 和 contributes.colors 交集分别 901/962 项，排除仅高对比度适用的两项（`contrastBorder`、`contrastActiveBorder`）后生成 899/960 项，包含 `window.activeBorder`、`window.inactiveBorder`、`editor.selectionForeground` 与 `gauge.*`。其余未注册项 unsupported；不写 panel.foreground。

@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
@@ -41,7 +42,7 @@ def _read(path: Path, *, optional: bool = False) -> bytes | None:
     return path.read_bytes()
 
 
-def _bundle_bytes() -> bytes:
+def _bundle_tar_bytes() -> bytes:
     tar_bytes = io.BytesIO()
     with tarfile.open(fileobj=tar_bytes, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         for name in _BUNDLE_FILES:
@@ -50,7 +51,23 @@ def _bundle_bytes() -> bytes:
             entry.size = len(data)
             entry.mode = 0o644
             tar.addfile(entry, io.BytesIO(data))
-    return gzip.compress(tar_bytes.getvalue(), mtime=0)
+    return tar_bytes.getvalue()
+
+
+def _bundle_bytes() -> bytes:
+    return gzip.compress(_bundle_tar_bytes(), mtime=0)
+
+
+def _archive_matches_bundle(archive: bytes | None) -> bool:
+    if archive is None:
+        return False
+    expected = _bundle_tar_bytes()
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(archive), mode="rb") as stream:
+            # Compare contents across gzip implementations and reject trailing payload.
+            return stream.read(len(expected) + 1) == expected
+    except (OSError, EOFError, zlib.error):
+        return False
 
 
 def _discover_executable() -> Path | None:
@@ -250,7 +267,7 @@ class DeepSeekHarnessAdapter:
         archive = _read(self.profile / _ARCHIVE, optional=True)
         palette = _read(self.profile / "one-tone-theme.json", optional=True)
         ready = enabled and dependency and self._installed()
-        if ready and archive != _bundle_bytes():
+        if ready and not _archive_matches_bundle(archive):
             raise ValueError("The installed One-Tone bundle has no matching local archive")
         if not ready and (enabled or dependency or archive is not None or palette is not None):
             raise ValueError("Existing One-Tone bundle is disabled, modified, or incomplete")

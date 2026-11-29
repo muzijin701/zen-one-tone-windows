@@ -392,7 +392,10 @@ def _read_and_validate_group_doc(
                 (group_path == _APPEARANCE_GROUP and name == "MATLABTheme")
                 or (group_path == _COLORS_GROUP and name in _JSON_MAP_MANAGED_KEYS)
             )
-            if item.get("isVector") is not expected_is_vector:
+            is_vector = item.get("isVector")
+            # R2026a also stores these mirrors with a scalar flag and an int32 RGB payload.
+            scalar_rgb = group_path == _PROGRAMMINGTOOLS_GROUP and is_vector is False
+            if is_vector is not expected_is_vector and not scalar_rgb:
                 return (
                     False,
                     None,
@@ -1386,6 +1389,10 @@ class MatlabAdapter:
                         metadata={"aborted_before_write": True},
                     )
                 doc = dict(existing_doc) if existing_doc is not None else _new_group_doc(group_path, _GROUP_VISIBILITY[group_path])
+                if group_path == _PROGRAMMINGTOOLS_GROUP:
+                    for key, entry in updates.items():
+                        if by_name.get(key, {}).get("isVector") is False:
+                            entry["isVector"] = False
                 by_name.update(updates)
                 doc["settings"] = [by_name[key] for key in sorted(by_name)]
                 zip_rel = _zip_rel_for_group(group_path)
@@ -1519,8 +1526,8 @@ class MatlabAdapter:
                 mismatches.append(f"{group_path}:{group_err}")
                 continue
             for key in keys:
-                item = _active_setting_item(items, key, expected_is_vector=True)
-                if item is None or _decode_rgb_value(item.get("value")) != _rgb_list(light_syntax[key]):
+                item = items.get(key)
+                if item is None or item.get("hasValue") is not True or _decode_rgb_value(item.get("value")) != _rgb_list(light_syntax[key]):
                     mismatches.append(f"{group_path}.{key}")
 
         verified = not mismatches

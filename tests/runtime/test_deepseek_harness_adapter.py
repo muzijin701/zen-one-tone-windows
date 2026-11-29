@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import io
 import json
 import subprocess
@@ -8,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from one_tone.adapters.deepseek_harness import DeepSeekHarnessAdapter
+from one_tone.adapters.deepseek_harness import DeepSeekHarnessAdapter, _ARCHIVE
 from one_tone.cli import _build_parser, _target_names, build_target_adapters
 from one_tone.dsh_theme import DSH_BUNDLE, DSH_VERSION, theme_tokens
 from one_tone.palette import contrast_ratio
@@ -143,6 +144,32 @@ def test_failed_install_compensates_and_live_app_is_skipped(harness, tmp_path):
     assert commands == ["add", "remove"]
     assert json.loads(patch.read_text())["mode"] == "dark"
     assert not json.loads(manifest.read_text())["dependencies"]
+
+
+def test_accepts_same_bundle_with_different_gzip_encoding(harness, tmp_path):
+    factory, patch, _, commands, _ = harness
+    plan, instance = _preview(factory, tmp_path)
+    store = TransactionStore(tmp_path / "transactions")
+    target = "deepseek-harness"
+    assert apply_plan(plan, {target: factory(instance)}, store, confirm=True).status == TransactionStatus.APPLIED
+    archive = patch.parent / _ARCHIVE
+    original = archive.read_bytes()
+    payload = gzip.decompress(original)
+    repacked = gzip.compress(payload, compresslevel=1, mtime=1)
+    assert repacked != original
+    archive.write_bytes(repacked)
+
+    updated_plan, updated_instance = _preview(factory, tmp_path, "#F97316")
+    assert updated_instance["install_bundle"] is False
+    adapter = factory(updated_instance)
+    assert apply_plan(updated_plan, {target: adapter}, store, confirm=True).status == TransactionStatus.APPLIED
+    assert adapter.verify(updated_plan).verified
+    assert commands == ["add"]
+    assert archive.read_bytes() == repacked
+    archive.write_bytes(repacked[:-1])
+    assert factory().detect().status == "skipped"
+    archive.write_bytes(gzip.compress(payload + b"unexpected data", mtime=0))
+    assert factory().detect().status == "skipped"
 
 
 def test_detect_conflicts_and_requires_frozen_instance(harness, tmp_path):
