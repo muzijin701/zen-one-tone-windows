@@ -18,7 +18,7 @@ Run the command below and choose your host (Codex, Claude Code, Antigravity, Gro
 
 ```powershell
 npm install -g skills
-skills add https://github.com/MuZiJin701/zen-computer-marketplace.git -g
+skills add https://github.com/muzijin701/zen-computer-marketplace.git -g
 ```
 
 To install for Codex only, add `-a codex`. If you do not want to install `skills` globally, prefix with `npx skills`.
@@ -31,21 +31,22 @@ skills update zen-one-tone-windows -g
 skills remove zen-one-tone-windows
 ```
 
-If you use `cc-switch`, add `https://github.com/MuZiJin701/zen-computer-marketplace.git` on the Skills page, refresh, and select `zen-one-tone-windows`.
+If you use `cc-switch`, add `https://github.com/muzijin701/zen-computer-marketplace.git` on the Skills page, refresh, and select `zen-one-tone-windows`.
 
 ### Option 2: Native plugin CLI commands
 
-Once the catalog is available in the [public marketplace](https://github.com/muzijin701/agent-plugin-marketplace), follow its instructions to install `zen-one-tone-windows@agent-plugin-marketplace`. Verify that the new installation can invoke the Skill before disabling the old installation. The commands below are available during the transition.
+Use the commands below to add the [public marketplace](https://github.com/muzijin701/agent-plugin-marketplace) and install the plugin. Codex desktop can also add the marketplace in the Plugins Directory.
 
-| Host | Install command |
-| --- | --- |
-| Codex | `codex plugin marketplace add https://github.com/MuZiJin701/zen-computer-marketplace.git`<br>`codex plugin add zen-one-tone-windows@zen-computer-marketplace` |
-| Claude Code | `claude plugin marketplace add MuZiJin701/zen-computer-marketplace`<br>`claude plugin install zen-one-tone-windows@zen-computer-marketplace` |
-| Antigravity | `agy plugin install https://github.com/MuZiJin701/zen-computer-marketplace` |
-| Grok Build | `grok plugin marketplace add MuZiJin701/zen-computer-marketplace`<br>`grok plugin install zen-one-tone-windows --trust` |
-| GitHub Copilot CLI | `copilot plugin marketplace add MuZiJin701/zen-computer-marketplace`<br>`copilot plugin install zen-one-tone-windows@zen-computer-marketplace` |
+| Client | Add the marketplace | Install the plugin |
+| --- | --- | --- |
+| Codex CLI | `codex plugin marketplace add muzijin701/agent-plugin-marketplace` | `codex plugin add zen-one-tone-windows@agent-plugin-marketplace` |
+| Claude Code | `claude plugin marketplace add muzijin701/agent-plugin-marketplace` | `claude plugin install zen-one-tone-windows@agent-plugin-marketplace` |
+| Grok Build | `grok plugin marketplace add muzijin701/agent-plugin-marketplace` | `grok plugin install zen-one-tone-windows` |
+| GitHub Copilot CLI | `copilot plugin marketplace add muzijin701/agent-plugin-marketplace` | `copilot plugin install zen-one-tone-windows@agent-plugin-marketplace` |
 
-Open a new session after installing or updating.
+When migrating, verify the Skill in the new installation before disabling the copy from `zen-computer-marketplace`. Open a new session after installing or updating.
+
+For Antigravity, clone [this repository](https://github.com/muzijin701/zen-computer-marketplace) and run `agy plugin install ./plugin` from its root.
 
 ## 2. How to use
 
@@ -81,7 +82,6 @@ Use $zen-one-tone-windows to unify my computer theme with green #22C55E.
 
 ```text
 .
-├─ .claude-plugin/marketplace.json        # Compatibility Marketplace index
 ├─ plugin/                                # Installable One-Tone plugin
 │  ├─ plugin.json                         # Agent Plugins 1.0 manifest
 │  ├─ .claude-plugin/plugin.json          # Claude Code manifest

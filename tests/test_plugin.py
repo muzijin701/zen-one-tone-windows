@@ -64,3 +64,24 @@ def test_repository_test_layout_is_documented():
     assert Path("tests/README.md").is_file()
     assert Path("docs/README.md").is_file()
     assert Path("tests/runtime/test_palette.py").is_file()
+
+
+def test_repository_uses_public_marketplace():
+    for removed in (".claude-plugin/marketplace.json", ".agents", ".github/plugin", ".grok-plugin", ".cursor-plugin"):
+        assert not Path(removed).exists(), removed
+
+    for filename in ("README.md", "README.en.md"):
+        instructions = Path(filename).read_text(encoding="utf-8")
+        assert "https://github.com/muzijin701/agent-plugin-marketplace" in instructions
+        for command in (
+            'codex plugin marketplace add muzijin701/agent-plugin-marketplace',
+            'codex plugin add zen-one-tone-windows@agent-plugin-marketplace',
+            'claude plugin marketplace add muzijin701/agent-plugin-marketplace',
+            'claude plugin install zen-one-tone-windows@agent-plugin-marketplace',
+            'grok plugin marketplace add muzijin701/agent-plugin-marketplace',
+            'grok plugin install zen-one-tone-windows',
+            'copilot plugin marketplace add muzijin701/agent-plugin-marketplace',
+            'copilot plugin install zen-one-tone-windows@agent-plugin-marketplace',
+        ):
+            assert command in instructions
+        assert "agy plugin install ./plugin" in instructions

@@ -8,7 +8,7 @@ Distributes the self-contained `zen-one-tone-windows` Skill for Windows 10 22H2+
 
 ## Install and use
 
-`skills` CLI is recommended, and native plugin CLI installation is also supported for major agents. See the [installation guide](https://github.com/MuZiJin701/zen-computer-marketplace/blob/main/README.en.md#1-install-and-update) and [usage instructions](https://github.com/MuZiJin701/zen-computer-marketplace/blob/main/README.en.md#2-how-to-use).
+`skills` CLI is recommended, and native plugin CLI installation is also supported for major agents. See the [installation guide](https://github.com/muzijin701/zen-computer-marketplace/blob/main/README.en.md#1-install-and-update) and [usage instructions](https://github.com/muzijin701/zen-computer-marketplace/blob/main/README.en.md#2-how-to-use).
 
 From the Skill directory (`skills/zen-one-tone-windows/`), you can run the CLI directly:
 
@@ -31,4 +31,4 @@ uv run --project . one-tone --help
 - **Preview, backup, and rollback**: `preview` creates a read-only plan; `apply` snapshots each target before modifying it and automatically compensates failed targets. Undo anytime with `rollback --latest`.
 - **Personal settings preserved**: Fonts and unrelated preferences remain untouched. Turn off Windows "Automatically pick an accent color from my background" if Windows overrides the fixed accent color.
 - **Chrome native dynamic theme**: Writes your Seed Color (`kTonalSpot`) into the active Google Chrome profile's `Preferences` with automatic Light/Dark system following, clears custom New Tab Page backgrounds, and automatically isolates theme sync while preserving other synced data types (restored on rollback; no unpacked extensions required). Running Chrome, MATLAB, and GitHub Copilot desktop processes are automatically closed (graceful close up to 3s, then force termination without auto-relaunch) before writes; GitHub Copilot desktop uses closest dual-mode preset matching and preserves accessibility and session data.
-- **Self-contained runtime**: This Skill runs independently of the repository root. See the [target matrix](skills/zen-one-tone-windows/references/targets.md) and [testing guide](https://github.com/MuZiJin701/zen-computer-marketplace/blob/main/docs/testing.md) for details.
+- **Self-contained runtime**: This Skill runs independently of the repository root. See the [target matrix](skills/zen-one-tone-windows/references/targets.md) and [testing guide](https://github.com/muzijin701/zen-computer-marketplace/blob/main/docs/testing.md) for details.

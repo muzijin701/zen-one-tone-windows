@@ -1,6 +1,6 @@
 [project]
 name = "zen-computer-marketplace-dev"
-version = "0.1.1"
+version = "0.1.2"
 description = "Development and test harness for the Zen Codex plugin marketplace"
 requires-python = ">=3.11"
 dependencies = []

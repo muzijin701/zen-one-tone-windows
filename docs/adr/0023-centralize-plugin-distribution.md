@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted · 2026-11-30。[公共插件市场的 GitHub 仓库](https://github.com/muzijin701/agent-plugin-marketplace)已建立。市场清单公开发布并完成安装验收后，再退役兼容市场入口。
+Accepted · 2026-11-30。[公共插件市场](https://github.com/muzijin701/agent-plugin-marketplace)已上线。维护者已确认 Grok Build 的公共市场安装和 Codex 桌面端的显示验收。
 
 ## Context
 
@@ -16,6 +16,6 @@ Accepted · 2026-11-30。[公共插件市场的 GitHub 仓库](https://github.co
 
 ## Consequences
 
-市场名进入安装 ID。移动到公共插件市场时，用户先按新 ID 安装并验证 Skill，再停用旧安装。`zen-one-tone-windows@zen-computer-marketplace` 在新市场公开并完成宿主验收前继续可用。跨仓库来源和固定提交由市场仓库检查，源码仓库检查包、独立 Skill、运行时和兼容市场入口。
+市场名进入安装 ID。兼容市场入口随本次迁移退役。已有用户先安装 `zen-one-tone-windows@agent-plugin-marketplace` 并验证 Skill，再停用旧安装。跨仓库来源和固定提交由市场仓库检查，源码仓库检查包、独立 Skill 和运行时。
 
 [Codex 打包指南](https://developers.openai.com/plugins/build/plugins#marketplace-metadata) · [Claude Code 市场参考](https://code.claude.com/docs/en/plugins/marketplace-reference#git-subdir-plugin-source)

@@ -18,10 +18,10 @@
 
 ```powershell
 npm install -g skills
-skills add https://github.com/MuZiJin701/zen-computer-marketplace.git -g
+skills add https://github.com/muzijin701/zen-computer-marketplace.git -g
 ```
 
-只安装到 Codex 时，可执行 `skills add https://github.com/MuZiJin701/zen-computer-marketplace.git -g -a codex`；不想全局安装 `skills` 时，可把 `skills` 替换为 `npx skills`。
+只安装到 Codex 时，可执行 `skills add https://github.com/muzijin701/zen-computer-marketplace.git -g -a codex`；不想全局安装 `skills` 时，可把 `skills` 替换为 `npx skills`。
 
 常用管理命令：
 
@@ -31,21 +31,22 @@ skills update zen-one-tone-windows -g
 skills remove zen-one-tone-windows
 ```
 
-如果使用 `cc-switch`，直接在 Skills 页面添加仓库地址 `https://github.com/MuZiJin701/zen-computer-marketplace.git`，刷新后选择 `zen-one-tone-windows` 即可。
+如果使用 `cc-switch`，直接在 Skills 页面添加仓库地址 `https://github.com/muzijin701/zen-computer-marketplace.git`，刷新后选择 `zen-one-tone-windows` 即可。
 
 ### 方式二：使用各 Agent 原生插件命令
 
-[公共插件市场](https://github.com/muzijin701/agent-plugin-marketplace)的目录上线后，可按市场说明安装 `zen-one-tone-windows@agent-plugin-marketplace`。迁移时先验证新安装能调用 Skill，再停用旧市场中的同名插件。过渡期间可继续使用下表中的命令。
+按下表添加[公共插件市场](https://github.com/muzijin701/agent-plugin-marketplace)并安装插件。Codex 桌面端也可在插件目录中添加该市场。
 
-| 宿主 | 安装命令 |
-| --- | --- |
-| Codex | `codex plugin marketplace add https://github.com/MuZiJin701/zen-computer-marketplace.git`<br>`codex plugin add zen-one-tone-windows@zen-computer-marketplace` |
-| Claude Code | `claude plugin marketplace add MuZiJin701/zen-computer-marketplace`<br>`claude plugin install zen-one-tone-windows@zen-computer-marketplace` |
-| Antigravity | `agy plugin install https://github.com/MuZiJin701/zen-computer-marketplace` |
-| Grok Build | `grok plugin marketplace add MuZiJin701/zen-computer-marketplace`<br>`grok plugin install zen-one-tone-windows --trust` |
-| GitHub Copilot CLI | `copilot plugin marketplace add MuZiJin701/zen-computer-marketplace`<br>`copilot plugin install zen-one-tone-windows@zen-computer-marketplace` |
+| 客户端 | 添加市场 | 安装插件 |
+| --- | --- | --- |
+| Codex CLI | `codex plugin marketplace add muzijin701/agent-plugin-marketplace` | `codex plugin add zen-one-tone-windows@agent-plugin-marketplace` |
+| Claude Code | `claude plugin marketplace add muzijin701/agent-plugin-marketplace` | `claude plugin install zen-one-tone-windows@agent-plugin-marketplace` |
+| Grok Build | `grok plugin marketplace add muzijin701/agent-plugin-marketplace` | `grok plugin install zen-one-tone-windows` |
+| GitHub Copilot CLI | `copilot plugin marketplace add muzijin701/agent-plugin-marketplace` | `copilot plugin install zen-one-tone-windows@agent-plugin-marketplace` |
 
-安装或更新后，请开启新会话再调用。
+从旧市场迁移时，先验证新安装能调用 Skill，再停用原市场 `zen-computer-marketplace` 下的同名插件。安装或更新后，请开启新会话再调用。
+
+Antigravity 用户可克隆[本仓库](https://github.com/muzijin701/zen-computer-marketplace)，在仓库根目录执行 `agy plugin install ./plugin`。
 
 ## 2. 使用方法
 
@@ -81,7 +82,6 @@ skills remove zen-one-tone-windows
 
 ```text
 .
-├─ .claude-plugin/marketplace.json        # 兼容市场索引
 ├─ plugin/                                # 可安装的 One-Tone 插件包
 │  ├─ plugin.json                         # Agent Plugins 1.0 清单
 │  ├─ .claude-plugin/plugin.json          # Claude Code 包内清单

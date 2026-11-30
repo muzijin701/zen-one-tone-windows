@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues for this repository live in GitHub Issues at MuZiJin701/zen-computer-marketplace. Use the gh CLI from the repository root; it resolves the repository from the Git remote.
+Issues for this repository live in GitHub Issues at muzijin701/zen-computer-marketplace. Use the gh CLI from the repository root; it resolves the repository from the Git remote.
 
 GitHub Issues hold task and request tracking. Detailed development specifications live in docs/specs/ and should be referenced from their issue when published.
 

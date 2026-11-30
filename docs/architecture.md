@@ -2,11 +2,10 @@
 
 ## Plugin distribution
 
-The installable Plugin is rooted at `plugin/`, with documentation and the test harness at the repository level. The public Marketplace references that package at a pinned commit. The repository Marketplace stays available during migration, and Antigravity installs the same package directly. [ADR 0012](adr/0012-single-plugin-package-layout.md) defines the package boundary. [ADR 0023](adr/0023-centralize-plugin-distribution.md) records Marketplace ownership and migration.
+The installable Plugin is rooted at `plugin/`, with documentation and the test harness at the repository level. The public Marketplace references that package at a pinned commit. Antigravity installs the same package from the local plugin directory. [ADR 0012](adr/0012-single-plugin-package-layout.md) defines the package boundary. [ADR 0023](adr/0023-centralize-plugin-distribution.md) records Marketplace ownership and migration.
 
 ~~~text
 .
-├─ .claude-plugin/marketplace.json
 ├─ plugin/
 │  ├─ plugin.json
 │  ├─ .claude-plugin/plugin.json
@@ -19,7 +18,6 @@ The installable Plugin is rooted at `plugin/`, with documentation and the test h
 │     ├─ scripts/
 │     └─ runtime project
 ├─ tests/
-│  ├─ test_legacy_marketplace.py
 │  ├─ test_plugin.py
 │  ├─ test_skill.py
 │  └─ runtime/
@@ -47,10 +45,10 @@ Do not add a shared runtime or cross-Plugin import layer. Reuse repository tooli
 
 ## Responsibilities
 
-- Marketplace indexes list the installable `zen-one-tone-windows` Plugin.
+- The public Marketplace lists the installable `zen-one-tone-windows` Plugin.
 - The Plugin package provides host metadata and contains the Skill.
 - Skill package: provide instructions, references, launcher and runtime for one capability.
-- Root test harness: run repository-wide marketplace, Plugin, Skill and runtime tests.
+- Root test harness: run Plugin, Skill and runtime tests.
 - Palette: generate explicit Light/Dark Visual roles, preserve Mode coherence across one Seed Color, limit corresponding large-area OKLCH lightness difference to `0.75`, enforce `muted_foreground` hierarchy (`ΔE_OK >= 0.08` from `foreground`), keep Light surfaces airy and Dark surfaces deep/calm with clean perceptual OKLCH steps, separate low-prominence `border` from `>= 3:1` interactive `accent`, keep semantic text hues (`accent_text`, `error_text`, `warning_text`, `success_text`, `info_text`, `purple_text`, `cyan_text`) distinct without Seed collisions, and validate text, region separation and cross-Mode appearance.
 - Plan: hash Seed Color, both Mode Palettes, selected Targets, resolved instances, actual field capabilities and the current Appearance policy. Older policies or changed field contracts require Preview before any Transaction/Snapshot is created. Historical Transaction Rollback remains independent of Plan loading. `palettes` is the only persisted Palette representation; `mode` is a presentation default, not a Windows-mode switch.
 - Storage: validate safe path components, parse JSONC (`strip_jsonc`/`loads_jsonc`), patch top-level JSONC keys while preserving comments (`patch_jsonc_object` with semantic verification and safe fallback), and perform atomic text/byte persistence (`atomic_write_text`/`atomic_write_bytes`).
@@ -76,4 +74,4 @@ Appearance policy v15 (`2026-11-29.v15`) covers the `deepseek-harness` Target wi
 
 Verify compares complete Light/Dark artifacts and exact editor contributions, rather than representative frame colors. Preview reports actual capabilities and generated values without writing artifacts. Private AI fields, explicit `account_values` cloud theme overrides, Chromium-derived palette colors, and full embedded-terminal controls remain limited; rendering remains untested. See [field evidence](theme-field-coverage-evidence.md).
 
-The root `tests/` files check the compatibility Marketplace entry, the Plugin envelope and the independently installable Skill. `tests/runtime/` exercises the Skill runtime with its fixtures. The root harness and Skill runtime have separate uv projects.
+The root `tests/` files check the Plugin envelope and the independently installable Skill. `tests/runtime/` exercises the Skill runtime with its fixtures. The root harness and Skill runtime have separate uv projects.
