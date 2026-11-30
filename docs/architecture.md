@@ -2,7 +2,7 @@
 
 ## Plugin distribution
 
-The installable Plugin is rooted at `plugin/`, with documentation and the test harness at the repository level. The public Marketplace references that package at a pinned commit. Antigravity installs the same package from the local plugin directory. [ADR 0012](adr/0012-single-plugin-package-layout.md) defines the package boundary. [ADR 0023](adr/0023-centralize-plugin-distribution.md) records Marketplace ownership and migration.
+The installable Plugin is rooted at `plugin/`, with documentation and the test harness at the repository level. The public Marketplace references that package at a pinned commit. Antigravity finds and installs the same package from the source repository's GitHub URL. [ADR 0012](adr/0012-single-plugin-package-layout.md) defines the package boundary. [ADR 0023](adr/0023-centralize-plugin-distribution.md) records Marketplace ownership and migration.
 
 ~~~text
 .

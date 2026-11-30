@@ -84,4 +84,4 @@ def test_repository_uses_public_marketplace():
             'copilot plugin install zen-one-tone-windows@agent-plugin-marketplace',
         ):
             assert command in instructions
-        assert "agy plugin install ./plugin" in instructions
+        assert "agy plugin install https://github.com/muzijin701/zen-computer-marketplace" in instructions

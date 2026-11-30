@@ -46,7 +46,11 @@ Use the commands below to add the [public marketplace](https://github.com/muziji
 
 When migrating, verify the Skill in the new installation before disabling the copy from `zen-computer-marketplace`. Open a new session after installing or updating.
 
-For Antigravity, clone [this repository](https://github.com/muzijin701/zen-computer-marketplace) and run `agy plugin install ./plugin` from its root.
+Antigravity can install directly from GitHub.
+
+```sh
+agy plugin install https://github.com/muzijin701/zen-computer-marketplace
+```
 
 ## 2. How to use
 
