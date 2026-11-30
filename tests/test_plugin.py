@@ -15,6 +15,7 @@ def test_plugin_scaffold_is_present():
         assert not (root / removed).exists(), removed
     assert [path.name for path in (root / "skills").iterdir() if path.is_dir()] == [manifest["name"]]
     assert not (root / "pyproject.toml").exists()
+    assert not (root / "src").exists()
     assert (root / "skills/zen-one-tone-windows/SKILL.md").is_file()
     assert (root / "skills/zen-one-tone-windows/agents/openai.yaml").is_file()
     assert (root / "skills/zen-one-tone-windows/references/targets.md").is_file()
@@ -24,13 +25,6 @@ def test_plugin_scaffold_is_present():
     assert not (root / "skills/zen-one-tone-windows/references/target-matrix.md").exists()
     assert (root / "skills/zen-one-tone-windows/scripts/run_one_tone.py").is_file()
     assert not list((root / "skills/zen-one-tone-windows/scripts").glob("*.ps1"))
-
-
-def test_packaged_skill_preserves_explicit_invocation():
-    skill = Path("plugin/skills/zen-one-tone-windows")
-    assert "disable-model-invocation: true" in (skill / "SKILL.md").read_text(encoding="utf-8")
-    metadata = (skill / "agents/openai.yaml").read_text(encoding="utf-8")
-    assert "allow_implicit_invocation: false" in metadata
 
 
 def test_skill_package_does_not_include_repository_tests_or_archive():
@@ -48,3 +42,25 @@ def test_generated_runtime_directories_are_ignored():
     assert ".one-tone/" in text
     assert "__pycache__/" in text
     assert ".pytest_cache/" in text
+
+def test_plugin_declares_bundled_logo_variants():
+    root = Path("plugin")
+    portable = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
+    interface = portable["extensions"]["com.openai"]["interface"]
+    claude = json.loads((root / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+
+    assert interface["composerIcon"] == interface["logo"] == claude["icon"] == "./assets/logo.png"
+    assert interface["logoDark"] == "./assets/logo-dark.png"
+    for relative in (interface["logo"], interface["logoDark"]):
+        with (root / relative).open("rb") as asset:
+            assert asset.read(8) == b"\x89PNG\r\n\x1a\n"
+
+
+def test_repository_test_layout_is_documented():
+    root_readme = Path("README.md").read_text(encoding="utf-8")
+    plugin_readme = Path("plugin/README.md").read_text(encoding="utf-8")
+    assert "plugin/" in root_readme
+    assert "可独立分发" in plugin_readme
+    assert Path("tests/README.md").is_file()
+    assert Path("docs/README.md").is_file()
+    assert Path("tests/runtime/test_palette.py").is_file()

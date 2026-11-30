@@ -1,6 +1,6 @@
 # Zen Computer Marketplace Domain Context
 
-Zen Computer Marketplace 是面向极简、有序电脑使用场景的跨 Agent Skill 市场。当前专注于 `zen-one-tone-windows`——把同一 Seed Color 统一到受支持 Windows Target 的可验证、可回滚主题工具。
+Zen Computer Marketplace 是 `zen-one-tone-windows` 的插件源码仓库。One-Tone 将同一 Seed Color 统一到受支持的 Windows Target，并提供预览、验证和回滚。
 
 ## Language
 
@@ -176,7 +176,15 @@ _Avoid_: 仅以注册表壁纸路径代替真实桌面状态、多屏只备份�
 ### Target language
 
 **Marketplace**  
-仓库级的 Plugin 安装索引，登记可安装的 Plugin 及其来源。
+供 Agent 宿主发现和安装 **Plugin** 的目录，登记各插件的来源。
+
+**公共插件市场**
+
+面向公众开放、接受贡献者提议新增或更新插件条目的 **Marketplace**。
+
+**兼容市场入口**
+
+供已通过原 Marketplace 安装的用户继续使用的 **Marketplace**，在迁移期间指向同一个 **Plugin**。
 
 **Plugin**  
 由 Agent 宿主安装的发布单元，包含 Skill 及其随包资源。宿主可通过 Marketplace 或直接从插件包安装。

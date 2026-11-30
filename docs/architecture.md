@@ -1,8 +1,8 @@
 # Architecture
 
-## Marketplace shape
+## Plugin distribution
 
-The repository root contains the shared Marketplace index, documentation and test harness. The index points at the single installable Plugin under `plugin/` (which Antigravity also installs directly). [ADR 0012](adr/0012-single-plugin-package-layout.md) defines the package boundary. [ADR 0013](adr/0013-cross-agent-plugin-distribution.md) defines the distribution channels.
+The installable Plugin is rooted at `plugin/`, with documentation and the test harness at the repository level. The public Marketplace references that package at a pinned commit. The repository Marketplace stays available during migration, and Antigravity installs the same package directly. [ADR 0012](adr/0012-single-plugin-package-layout.md) defines the package boundary. [ADR 0023](adr/0023-centralize-plugin-distribution.md) records Marketplace ownership and migration.
 
 ~~~text
 .
@@ -11,6 +11,7 @@ The repository root contains the shared Marketplace index, documentation and tes
 │  ├─ plugin.json
 │  ├─ .claude-plugin/plugin.json
 │  ├─ README.md
+│  ├─ assets/
 │  └─ skills/zen-one-tone-windows/
 │     ├─ SKILL.md
 │     ├─ agents/
@@ -18,7 +19,7 @@ The repository root contains the shared Marketplace index, documentation and tes
 │     ├─ scripts/
 │     └─ runtime project
 ├─ tests/
-│  ├─ test_marketplace.py
+│  ├─ test_legacy_marketplace.py
 │  ├─ test_plugin.py
 │  ├─ test_skill.py
 │  └─ runtime/
@@ -75,4 +76,4 @@ Appearance policy v15 (`2026-11-29.v15`) covers the `deepseek-harness` Target wi
 
 Verify compares complete Light/Dark artifacts and exact editor contributions, rather than representative frame colors. Preview reports actual capabilities and generated values without writing artifacts. Private AI fields, explicit `account_values` cloud theme overrides, Chromium-derived palette colors, and full embedded-terminal controls remain limited; rendering remains untested. See [field evidence](theme-field-coverage-evidence.md).
 
-The root `tests/` files check Marketplace registration, the Plugin envelope and the independently installable Skill. `tests/runtime/` exercises the Skill runtime with its fixtures. The root harness and Skill runtime have separate uv projects.
+The root `tests/` files check the compatibility Marketplace entry, the Plugin envelope and the independently installable Skill. `tests/runtime/` exercises the Skill runtime with its fixtures. The root harness and Skill runtime have separate uv projects.

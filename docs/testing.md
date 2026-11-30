@@ -10,7 +10,7 @@ uv run --project plugin/skills/zen-one-tone-windows one-tone --help
 git diff --check
 ~~~
 
-The root project is a test harness. `tests/` contains distribution checks and `tests/runtime/` contains runtime tests and fixtures. The `zen-one-tone-windows` Skill owns its launcher and runtime under `plugin/`.
+The root project is a test harness. `tests/` checks the packaged Plugin, standalone Skill and compatibility Marketplace entry. `tests/runtime/` contains runtime tests and fixtures. The `zen-one-tone-windows` Skill owns its launcher and runtime under `plugin/`.
 
 ## Required coverage for the theme-field work
 

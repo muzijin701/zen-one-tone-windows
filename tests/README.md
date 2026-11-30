@@ -4,7 +4,7 @@
 
 ~~~text
 tests/
-├─ test_marketplace.py                   # Marketplace 安装索引
+├─ test_legacy_marketplace.py            # 迁移期间的兼容市场入口
 ├─ test_plugin.py                        # 共用 Plugin 安装包和宿主清单
 ├─ test_skill.py                         # 独立 Skill 包和运行入口
 └─ runtime/                              # 运行时行为和 fixtures

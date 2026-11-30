@@ -1,7 +1,15 @@
 def test_package_exposes_version():
+    import json
+    import tomllib
+    from pathlib import Path
+
     import one_tone
 
-    assert one_tone.__version__ == "0.1.0"
+    plugin = Path("plugin")
+    manifest = json.loads((plugin / "plugin.json").read_text(encoding="utf-8"))
+    skill = plugin / "skills/zen-one-tone-windows"
+    project = tomllib.loads((skill / "pyproject.toml").read_text(encoding="utf-8"))
+    assert one_tone.__version__ == manifest["version"] == project["project"]["version"]
 
 
 def test_terminal_diagnostic_emits_representative_output_without_files(tmp_path):
@@ -36,7 +44,7 @@ def test_skill_package_contains_runtime_and_launcher():
     from pathlib import Path
 
     root = Path("plugin/skills/zen-one-tone-windows")
-    assert (root / "SKILL.md").is_file()
+    assert "run_one_tone.py" in (root / "SKILL.md").read_text(encoding="utf-8")
     assert (root / "pyproject.toml").is_file()
     assert (root / "src/one_tone/cli.py").is_file()
     assert (root / "scripts/run_one_tone.py").is_file()
@@ -84,3 +92,20 @@ def test_root_project_is_test_only_and_skill_owns_cli():
         "plugin/skills/zen-one-tone-windows/src"
     ]
     assert skill["project"]["scripts"]["one-tone"] == "one_tone.cli:main"
+
+
+def test_packaged_skill_preserves_explicit_invocation():
+    from pathlib import Path
+
+    skill = Path("plugin/skills/zen-one-tone-windows")
+    assert "disable-model-invocation: true" in (skill / "SKILL.md").read_text(encoding="utf-8")
+    metadata = (skill / "agents/openai.yaml").read_text(encoding="utf-8")
+    assert "allow_implicit_invocation: false" in metadata
+
+def test_readmes_document_root_and_skill_runtime_commands():
+    from pathlib import Path
+
+    root_readme = Path("README.md").read_text(encoding="utf-8")
+    plugin_readme = Path("plugin/README.md").read_text(encoding="utf-8")
+    assert "python .\\scripts\\run_one_tone.py preview" in root_readme
+    assert "uv run --project . one-tone" in plugin_readme

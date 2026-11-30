@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-11-18).
+Accepted (2026-11-18). [ADR 0023](0023-centralize-plugin-distribution.md) updates the Marketplace ownership and migration path.
 
 ## Context
 

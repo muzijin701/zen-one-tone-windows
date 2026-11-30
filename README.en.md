@@ -35,6 +35,8 @@ If you use `cc-switch`, add `https://github.com/MuZiJin701/zen-computer-marketpl
 
 ### Option 2: Native plugin CLI commands
 
+Once the catalog is available in the [public marketplace](https://github.com/muzijin701/agent-plugin-marketplace), follow its instructions to install `zen-one-tone-windows@agent-plugin-marketplace`. Verify that the new installation can invoke the Skill before disabling the old installation. The commands below are available during the transition.
+
 | Host | Install command |
 | --- | --- |
 | Codex | `codex plugin marketplace add https://github.com/MuZiJin701/zen-computer-marketplace.git`<br>`codex plugin add zen-one-tone-windows@zen-computer-marketplace` |
@@ -79,10 +81,11 @@ Use $zen-one-tone-windows to unify my computer theme with green #22C55E.
 
 ```text
 .
-├─ .claude-plugin/marketplace.json        # Shared Marketplace index
+├─ .claude-plugin/marketplace.json        # Compatibility Marketplace index
 ├─ plugin/                                # Installable One-Tone plugin
 │  ├─ plugin.json                         # Agent Plugins 1.0 manifest
 │  ├─ .claude-plugin/plugin.json          # Claude Code manifest
+│  ├─ assets/                            # Personal logo
 │  └─ skills/zen-one-tone-windows/        # Skill and standalone runtime
 ├─ tests/                                 # Distribution and runtime tests
 ├─ docs/                                  # Architecture, testing, and ADRs

@@ -38,3 +38,5 @@ The accepted decisions about field coverage, the canonical Plan Palette set, use
 [ADR 0021](0021-github-copilot-desktop-preset-matched-target.md) records adding the Windows GitHub Copilot desktop app (`github-copilot`, baselined on `v1.5.0`) Target via `Preset-matched theme` (deterministic OKLCH matching over 59 bundled dual-mode presets), `Managed process shutdown` + fail-closed `Live-process write guard` over `github.exe`, SQLite `app_state` row/field-level `Apply` & `Rollback` in `data.db`, honest `partial` (`preset_approximated`) reporting, and bumping `APPEARANCE_POLICY` to `2026-11-29.v13` and `_INVENTORY_VERSION` to `2026-11-29.v7`.
 
 [ADR 0022](0022-deepseek-harness-theme-bundle.md) records the startup-loaded theme bundle, confirmed Apply installation, managed shutdown, and system appearance for official DeepSeek Harness on Windows. It is included in default sync.
+
+[ADR 0023](0023-centralize-plugin-distribution.md) records distribution through a shared public Marketplace, the transition for existing installs, and bundled personal branding.

@@ -35,6 +35,8 @@ skills remove zen-one-tone-windows
 
 ### 方式二：使用各 Agent 原生插件命令
 
+[公共插件市场](https://github.com/muzijin701/agent-plugin-marketplace)的目录上线后，可按市场说明安装 `zen-one-tone-windows@agent-plugin-marketplace`。迁移时先验证新安装能调用 Skill，再停用旧市场中的同名插件。过渡期间可继续使用下表中的命令。
+
 | 宿主 | 安装命令 |
 | --- | --- |
 | Codex | `codex plugin marketplace add https://github.com/MuZiJin701/zen-computer-marketplace.git`<br>`codex plugin add zen-one-tone-windows@zen-computer-marketplace` |
@@ -79,10 +81,11 @@ skills remove zen-one-tone-windows
 
 ```text
 .
-├─ .claude-plugin/marketplace.json        # 共用 Marketplace 索引
+├─ .claude-plugin/marketplace.json        # 兼容市场索引
 ├─ plugin/                                # 可安装的 One-Tone 插件包
 │  ├─ plugin.json                         # Agent Plugins 1.0 清单
 │  ├─ .claude-plugin/plugin.json          # Claude Code 包内清单
+│  ├─ assets/                            # 个人标识
 │  └─ skills/zen-one-tone-windows/        # Skill 与独立运行时
 ├─ tests/                                 # 分发检查与运行时测试
 ├─ docs/                                  # 架构、测试与 ADR 文档

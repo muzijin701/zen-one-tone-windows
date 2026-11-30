@@ -1,0 +1,21 @@
+# ADR 0023 · 通过公共插件市场分发 One-Tone
+
+## Status
+
+Accepted · 2026-11-30。[公共插件市场的 GitHub 仓库](https://github.com/muzijin701/agent-plugin-marketplace)已建立。市场清单公开发布并完成安装验收后，再退役兼容市场入口。
+
+## Context
+
+[ADR 0012](0012-single-plugin-package-layout.md) 通过 `plugin/` 定义安装包边界。[ADR 0013](0013-cross-agent-plugin-distribution.md) 把源码仓库的市场入口作为多个宿主的安装渠道。如今 One-Tone 和视频号笔记各自维护一份单条目目录，用户需要分别添加来源。将仓库根目录作为安装包的试装也确认，Codex CLI 会将开发文档和测试带入缓存。
+
+## Decision
+
+由独立的 `agent-plugin-marketplace` 公共插件市场登记 One-Tone。市场接受外部 PR，由维护者审核。One-Tone 条目使用 `git-subdir` 指向本仓库的 `plugin/`，并固定到经过验证的公开发布提交。延续 ADR 0012 的包边界。本 ADR 更新 ADR 0013 中以源码仓库市场为主要入口的决定，独立 Skill 安装和 Antigravity 直装继续使用同一个包。
+
+随包交付个人狸花猫主标识的浅色和深色 PNG，并通过宿主支持的清单字段引用。插件 README 也可在包内展示标识。
+
+## Consequences
+
+市场名进入安装 ID。移动到公共插件市场时，用户先按新 ID 安装并验证 Skill，再停用旧安装。`zen-one-tone-windows@zen-computer-marketplace` 在新市场公开并完成宿主验收前继续可用。跨仓库来源和固定提交由市场仓库检查，源码仓库检查包、独立 Skill、运行时和兼容市场入口。
+
+[Codex 打包指南](https://developers.openai.com/plugins/build/plugins#marketplace-metadata) · [Claude Code 市场参考](https://code.claude.com/docs/en/plugins/marketplace-reference#git-subdir-plugin-source)
