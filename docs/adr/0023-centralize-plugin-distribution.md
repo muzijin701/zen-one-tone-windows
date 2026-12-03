@@ -24,4 +24,4 @@ Accepted · 2026-11-30。[公共插件市场](https://github.com/muzijin701/agen
 
 公共市场是宿主原生插件的统一备选入口；项目仍优先推荐独立 Skill 安装，以覆盖不使用市场的宿主。测试和开发文档留在 `plugin/` 外。只有交付的插件包有变化才升版本；同步两份插件清单与 Skill 运行时版本，通过检查后打版本标签，再更新市场固定提交。仅改插件包外的文档或测试无需重新发布；GitHub Release 可按需创建。
 
-[各宿主的市场命令](https://github.com/muzijin701/agent-plugin-marketplace#安装)与[固定版本决策](https://github.com/muzijin701/agent-plugin-marketplace/blob/main/docs/adr/0001-pin-tagged-plugin-releases.md)由市场统一维护。
+用户通常先打开项目 README，因此中英文 README 都直接给出原生插件安装命令，不要求跳转到市场仓库。市场 README 继续提供通用命令，两处需保持一致。[固定版本决策](https://github.com/muzijin701/agent-plugin-marketplace/blob/main/docs/adr/0001-pin-tagged-plugin-releases.md)由市场维护。

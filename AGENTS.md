@@ -38,7 +38,7 @@ Skill 不得依赖 Codex Plugin 元数据、仓库根目录、开发机绝对路
 ## 插件分发
 
 - 保持独立 Skill 可用；插件包只含宿主需要的文件，测试和开发文档留在包外。
-- README 先写独立 Skills CLI；各宿主的市场命令链接到公共市场，不复制表格。
+- README 先写独立 Skills CLI，再给出本插件的各宿主原生安装命令；与公共市场 README 的命令保持一致。
 - 仅插件包变化时才升版本；先验证源码仓库，再更新市场。详见[分发 ADR](docs/adr/0023-centralize-plugin-distribution.md)。
 
 ## 核心安全规则

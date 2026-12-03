@@ -75,7 +75,14 @@ def test_repository_uses_public_marketplace():
         assert "https://github.com/muzijin701/agent-plugin-marketplace" in instructions
         assert instructions.index("skills add ") < instructions.index("agent-plugin-marketplace")
         assert "skills update zen-one-tone-windows -g" in instructions
-        assert "plugin marketplace add " not in instructions
+        for cli, action, suffix in (
+            ("codex", "add", "@agent-plugin-marketplace"),
+            ("claude", "install", "@agent-plugin-marketplace"),
+            ("copilot", "install", "@agent-plugin-marketplace"),
+            ("grok", "install", ""),
+        ):
+            assert f"`{cli} plugin marketplace add muzijin701/agent-plugin-marketplace`" in instructions
+            assert f"`{cli} plugin {action} zen-one-tone-windows{suffix}`" in instructions
         assert "https://github.com/muzijin701/zen-one-tone-windows.git" in instructions
         assert "https://github.com/muzijin701/zen-computer-marketplace" not in instructions
         assert "agy plugin install https://github.com/muzijin701/zen-one-tone-windows" in instructions
