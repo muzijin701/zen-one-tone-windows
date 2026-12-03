@@ -107,5 +107,7 @@ def test_readmes_document_root_and_skill_runtime_commands():
 
     root_readme = Path("README.md").read_text(encoding="utf-8")
     plugin_readme = Path("plugin/README.md").read_text(encoding="utf-8")
-    assert "python .\\scripts\\run_one_tone.py preview" in root_readme
+    developer_docs = Path("docs/README.md").read_text(encoding="utf-8")
+    assert "(docs/README.md)" in root_readme
+    assert "python .\\scripts\\run_one_tone.py preview" in developer_docs
     assert "uv run --project . one-tone" in plugin_readme

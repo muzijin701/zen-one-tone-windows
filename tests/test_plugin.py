@@ -59,7 +59,7 @@ def test_plugin_declares_bundled_logo_variants():
 def test_repository_test_layout_is_documented():
     root_readme = Path("README.md").read_text(encoding="utf-8")
     plugin_readme = Path("plugin/README.md").read_text(encoding="utf-8")
-    assert "plugin/" in root_readme
+    assert "(docs/README.md)" in root_readme
     assert "可独立分发" in plugin_readme
     assert Path("tests/README.md").is_file()
     assert Path("docs/README.md").is_file()
@@ -73,15 +73,9 @@ def test_repository_uses_public_marketplace():
     for filename in ("README.md", "README.en.md"):
         instructions = Path(filename).read_text(encoding="utf-8")
         assert "https://github.com/muzijin701/agent-plugin-marketplace" in instructions
-        for command in (
-            'codex plugin marketplace add muzijin701/agent-plugin-marketplace',
-            'codex plugin add zen-one-tone-windows@agent-plugin-marketplace',
-            'claude plugin marketplace add muzijin701/agent-plugin-marketplace',
-            'claude plugin install zen-one-tone-windows@agent-plugin-marketplace',
-            'grok plugin marketplace add muzijin701/agent-plugin-marketplace',
-            'grok plugin install zen-one-tone-windows',
-            'copilot plugin marketplace add muzijin701/agent-plugin-marketplace',
-            'copilot plugin install zen-one-tone-windows@agent-plugin-marketplace',
-        ):
-            assert command in instructions
-        assert "agy plugin install https://github.com/muzijin701/zen-computer-marketplace" in instructions
+        assert instructions.index("skills add ") < instructions.index("agent-plugin-marketplace")
+        assert "skills update zen-one-tone-windows -g" in instructions
+        assert "plugin marketplace add " not in instructions
+        assert "https://github.com/muzijin701/zen-one-tone-windows.git" in instructions
+        assert "https://github.com/muzijin701/zen-computer-marketplace" not in instructions
+        assert "agy plugin install https://github.com/muzijin701/zen-one-tone-windows" in instructions

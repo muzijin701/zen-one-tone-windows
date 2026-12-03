@@ -19,3 +19,9 @@ Accepted · 2026-11-30。[公共插件市场](https://github.com/muzijin701/agen
 市场名进入安装 ID。兼容市场入口随本次迁移退役。已有用户先安装 `zen-one-tone-windows@agent-plugin-marketplace` 并验证 Skill，再停用旧安装。跨仓库来源和固定提交由市场仓库检查，源码仓库检查包、独立 Skill 和运行时。
 
 [Codex 打包指南](https://developers.openai.com/plugins/build/plugins#marketplace-metadata) · [Claude Code 市场参考](https://code.claude.com/docs/en/plugins/marketplace-reference#git-subdir-plugin-source)
+
+## 分发说明 · 2026-12-03
+
+公共市场是宿主原生插件的统一备选入口；项目仍优先推荐独立 Skill 安装，以覆盖不使用市场的宿主。测试和开发文档留在 `plugin/` 外。只有交付的插件包有变化才升版本；同步两份插件清单与 Skill 运行时版本，通过检查后打版本标签，再更新市场固定提交。仅改插件包外的文档或测试无需重新发布；GitHub Release 可按需创建。
+
+[各宿主的市场命令](https://github.com/muzijin701/agent-plugin-marketplace#安装)与[固定版本决策](https://github.com/muzijin701/agent-plugin-marketplace/blob/main/docs/adr/0001-pin-tagged-plugin-releases.md)由市场统一维护。

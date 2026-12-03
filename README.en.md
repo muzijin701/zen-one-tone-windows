@@ -1,58 +1,27 @@
-# Zen Computer Marketplace
+# zen-one-tone-windows
 
 [简体中文](README.md)
 
-Unify your Windows desktop, wallpaper, and everyday app themes around a single Seed Color. Currently ships the `zen-one-tone-windows` plugin and Skill.
+Unify your Windows desktop, wallpaper, and everyday app themes around a single Seed Color.
 
-- **Supported targets**: Windows desktop and wallpaper, Windows Terminal, VS Code, TRAE, Antigravity IDE, ChatGPT App, Antigravity, MATLAB (`>= R2025a`), Chrome, GitHub Copilot desktop app (`github-copilot`), and the official Windows DeepSeek Harness (`deepseek-harness`, `0.2.2-rc.5`).
-- **DeepSeek Harness** is included in default sync. The first Apply installs the bundle, which loads on the next launch and follows the system's light or dark appearance. Before writing, One-Tone attempts a graceful shutdown and force-terminates Harness if it is still running after three seconds.
 - **Supported OS**: Windows 10 22H2+ (build `>= 19045`) and Windows 11 22H2+ (build `>= 22621`). Cursor is not supported as a theme target.
 
-## 1. Install and update
+## Install and update
 
-Pick one installation method per host (`skills` CLI is recommended for most users).
-
-### Option 1: Using the `skills` CLI (recommended)
-
-Run the command below and choose your host (Codex, Claude Code, Antigravity, Grok Build, or GitHub Copilot CLI):
+Pick one installation method per host. **Standalone Skill via `skills` CLI is recommended.** With Node.js and npm available, run the following and select your Agent:
 
 ```powershell
 npm install -g skills
-skills add https://github.com/muzijin701/zen-computer-marketplace.git -g
+skills add https://github.com/muzijin701/zen-one-tone-windows.git -g
 ```
 
-To install for Codex only, add `-a codex`. If you do not want to install `skills` globally, prefix with `npx skills`.
+To update, run `skills update zen-one-tone-windows -g`. If you use cc-switch, add the same URL on its Skills page.
 
-Manage the installed Skill:
+For a native plugin, follow the [public marketplace instructions](https://github.com/muzijin701/agent-plugin-marketplace/blob/main/README.en.md#install) and select `zen-one-tone-windows`. For Antigravity direct install, run `agy plugin install https://github.com/muzijin701/zen-one-tone-windows`.
 
-```powershell
-skills list
-skills update zen-one-tone-windows -g
-skills remove zen-one-tone-windows
-```
+After installing or updating, open a new session. When migrating from the old market `zen-computer-marketplace`, verify the new installation before disabling the old one.
 
-If you use `cc-switch`, add `https://github.com/muzijin701/zen-computer-marketplace.git` on the Skills page, refresh, and select `zen-one-tone-windows`.
-
-### Option 2: Native plugin CLI commands
-
-Use the commands below to add the [public marketplace](https://github.com/muzijin701/agent-plugin-marketplace) and install the plugin. Codex desktop can also add the marketplace in the Plugins Directory.
-
-| Client | Add the marketplace | Install the plugin |
-| --- | --- | --- |
-| Codex CLI | `codex plugin marketplace add muzijin701/agent-plugin-marketplace` | `codex plugin add zen-one-tone-windows@agent-plugin-marketplace` |
-| Claude Code | `claude plugin marketplace add muzijin701/agent-plugin-marketplace` | `claude plugin install zen-one-tone-windows@agent-plugin-marketplace` |
-| Grok Build | `grok plugin marketplace add muzijin701/agent-plugin-marketplace` | `grok plugin install zen-one-tone-windows` |
-| GitHub Copilot CLI | `copilot plugin marketplace add muzijin701/agent-plugin-marketplace` | `copilot plugin install zen-one-tone-windows@agent-plugin-marketplace` |
-
-When migrating, verify the Skill in the new installation before disabling the copy from `zen-computer-marketplace`. Open a new session after installing or updating.
-
-Antigravity can install directly from GitHub.
-
-```sh
-agy plugin install https://github.com/muzijin701/zen-computer-marketplace
-```
-
-## 2. How to use
+## How to use
 
 To avoid unintended changes to your desktop, this Skill is **explicit-invocation only**. Select it explicitly before sending your request:
 
@@ -73,36 +42,10 @@ Use $zen-one-tone-windows to unify my computer theme with green #22C55E.
 - **Easy rollback**: Snapshots are saved automatically before each target is modified, and failed targets roll back on their own. You can undo anytime with `rollback --latest` or by specifying a `Transaction ID`.
 - **Result statuses**: Each target reports `ok`, `partial` (some fields kept unchanged due to app version limits), `failed`, or `skipped`.
 
-## Usage tips
+## What to know
 
-- **Windows accent color and wallpaper**: Confirmed apply updates per-monitor wallpapers, disables transparency effects, and activates Windows Custom Mode (Dark Shell while preserving your Light/Dark app mode) so the taskbar accent color stays natively enabled; single-value desktop surfaces (wallpapers, fallback background, inactive title bar, and Shell accents) use mode-independent Seed-derived tones so toggling app Light/Dark mode keeps them consistent without re-running `sync`, and rollback restores the previous settings. Turning off Windows "Automatically pick an accent color from my background" is still recommended.
-- **Chrome native dynamic theme**: One-Tone writes your Seed Color (`kTonalSpot`) directly into the active Google Chrome profile's `Preferences` with system Light/Dark following enabled, clears custom New Tab Page backgrounds, and automatically isolates theme sync (`sync.themes = false`, preserving bookmarks/passwords/extensions sync and restoring sync preferences on rollback) when Chrome Sync is active—no manual `chrome://extensions` or Customize Chrome resets required. During `sync`, `apply`, and `rollback`, running Chrome processes are closed automatically (graceful close up to 3s, then force termination without auto-relaunch), so save any unsubmitted browser work first.
-- **Light/Dark modes and terminal**: Windows Terminal, VS Code, TRAE, Antigravity IDE, ChatGPT App, Antigravity, MATLAB (`>= R2025a`), Chrome, and GitHub Copilot desktop app follow your Windows app Light/Dark mode automatically. When PowerShell 7 (`pwsh`) is installed, Terminal sessions also adapt PSReadLine prediction and syntax colors to the active mode.
-- **MATLAB notes**: MATLAB harmonizes editor, command window, workspace, and syntax colors without modifying installation bundle chrome (reported as `partial`), preserving `GraphicsTheme` and feature toggles. During `sync`, `apply`, and `rollback`, running MATLAB processes are closed automatically (graceful close up to 3s, then force termination without auto-relaunch), so save unsaved scripts or workspace state beforehand.
-- **GitHub Copilot desktop app notes**: Covers the standalone GitHub Copilot desktop app (`github-copilot`, excluding Copilot CLI). One-Tone matches the visually closest dual-mode built-in preset (honestly reported as `partial` since the app does not support arbitrary custom palettes) while preserving accessibility settings, font scales, and all session data; running GitHub Copilot processes are closed automatically before writes (graceful close up to 3s, then force termination without auto-relaunch).
-- **Personal settings preserved**: Fonts and unrelated settings stay untouched. Unsupported fields in older app versions are left unchanged and reported as `partial`.
+- Save your work first. Changing or restoring themes can close apps such as Chrome, MATLAB, GitHub Copilot desktop, and DeepSeek Harness. The tool does not reopen them for you.
+- Windows may disable transparency effects to apply the theme. Fonts and unrelated settings are preserved; unsupported settings stay unchanged.
+- Check the [supported apps and their limits](plugin/skills/zen-one-tone-windows/references/targets.md), including where results are partial.
 
-## Repository layout and development
-
-```text
-.
-├─ plugin/                                # Installable One-Tone plugin
-│  ├─ plugin.json                         # Agent Plugins 1.0 manifest
-│  ├─ .claude-plugin/plugin.json          # Claude Code manifest
-│  ├─ assets/                            # Personal logo
-│  └─ skills/zen-one-tone-windows/        # Skill and standalone runtime
-├─ tests/                                 # Distribution and runtime tests
-├─ docs/                                  # Architecture, testing, and ADRs
-└─ CONTEXT.md                             # Domain glossary
-```
-
-Run tests from the repository root or invoke the CLI directly from the Skill directory:
-
-```powershell
-uv run pytest
-uv run --project plugin/skills/zen-one-tone-windows one-tone --help
-```
-
-From `plugin/skills/zen-one-tone-windows`, you can also run `python .\scripts\run_one_tone.py preview '#22C55E'` (as well as `sync`, `apply plan-... --confirm`, `verify plan-...`, and `rollback --latest`).
-
-See [CONTEXT.md](CONTEXT.md), [SKILL.md](plugin/skills/zen-one-tone-windows/SKILL.md), [targets.md](plugin/skills/zen-one-tone-windows/references/targets.md), [architecture.md](docs/architecture.md), [testing.md](docs/testing.md), and [ADRs](docs/adr/) for developer details.
+[Development and tests](docs/README.md)
