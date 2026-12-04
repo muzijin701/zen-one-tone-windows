@@ -524,7 +524,9 @@ def test_github_copilot_cli_preview_apply_verify_rollback_round_trip(tmp_path, c
     ]) == 0
     preview_payload = json.loads(capsys.readouterr().out)
     plan_id = preview_payload["plan_id"]
-    assert preview_payload["target_instances"]["github-copilot"]["preset_name"] == "Django Reborn Again"
+    assert preview_payload["target_instances"]["github-copilot"]["preset_name"]
+    assert "Closest GitHub Copilot preset:" in preview_payload["targets"][0]["message"]
+    assert preview_payload["target_instances"]["github-copilot"]["preset_outside_tolerance"] is False
 
     assert main([
         "apply", plan_id, "--confirm",

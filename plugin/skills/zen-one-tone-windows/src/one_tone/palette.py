@@ -373,63 +373,6 @@ def _circular_hue_distance(first: float, second: float) -> float:
     return min(distance, 1 - distance)
 
 
-def _contrast_safe_accent(
-    seed_color: str,
-    background: str,
-    preserve_identity: bool = False,
-    allow_low_chroma: bool = False,
-) -> str:
-    seed_lightness, seed_chroma, hue = _oklch_components(seed_color)
-    target_chroma = min(0.17, max(0.035, seed_chroma))
-    factors = (1.0, 0.88, 0.75, 0.6, 0.4, 0.25) if allow_low_chroma else (1.0, 0.85, 0.7, 0.55)
-    candidates: list[str] = []
-    for candidate_lightness in range(9, 92):
-        for factor in factors:
-            candidate = _oklch_color(
-                hue,
-                candidate_lightness / 100,
-                min(0.17, max(0.035, seed_chroma * factor)),
-            )
-            if candidate in {"#000000", "#FFFFFF"}:
-                continue
-            actual_lightness, _, _ = _oklch_components(candidate)
-            if MODE_ACCENT_MIN_LIGHTNESS <= actual_lightness <= MODE_ACCENT_MAX_LIGHTNESS:
-                candidates.append(candidate)
-    candidates = list(dict.fromkeys(candidates))
-    valid = [candidate for candidate in candidates if contrast_ratio(candidate, background) >= 3]
-
-    def theme_distance(candidate: str) -> tuple[float, float]:
-        lightness, chroma, _ = _oklch_components(candidate)
-        return (
-            abs(chroma - target_chroma) * 3.0 + abs(lightness - seed_lightness) * 0.8,
-            -contrast_ratio(candidate, background),
-        )
-
-    ordered = sorted(valid or candidates, key=theme_distance) if preserve_identity else sorted(
-        valid or candidates,
-        key=lambda candidate: contrast_ratio(candidate, background),
-        reverse=True,
-    )
-    for candidate in ordered:
-        if max(contrast_ratio("#030712", candidate), contrast_ratio("#F8FAFC", candidate)) >= 4.5:
-            if contrast_ratio(_readable_foreground((candidate,), 4.5), candidate) >= 4.5:
-                return candidate
-    return ordered[0]
-
-
-def _ensure_contrast(color: str, background: str, minimum_ratio: float) -> str:
-    if contrast_ratio(color, background) >= minimum_ratio:
-        return color
-    _lightness, chroma, hue = _oklch_components(color)
-    candidates = [
-        _oklch_color(hue, lightness / 100, min(0.16, max(0.02, chroma * factor)))
-        for lightness in range(4, 98)
-        for factor in (1.0, 0.8, 0.6, 0.35)
-    ]
-    candidates = [candidate for candidate in candidates if candidate not in {"#000000", "#FFFFFF"}]
-    return max(candidates, key=lambda candidate: contrast_ratio(candidate, background))
-
-
 def _semantic_text_color(
     backgrounds: tuple[str, ...],
     minimum_ratio: float,
@@ -459,9 +402,8 @@ def _semantic_text_color(
     return _readable_foreground(backgrounds, minimum_ratio, hue=hue)
 
 
-def _muted_foreground(surface: str, foreground: str, hue: float, mode: str) -> str:
+def _muted_foreground(surface: str, foreground: str, hue: float, mode: str, chroma: float) -> str:
     target_contrast = 5.2
-    chroma = 0.015
     lightness_range = range(32, 65) if mode == "light" else range(58, 86)
     candidates: list[tuple[str, float, float]] = []
     for step in lightness_range:
@@ -479,32 +421,58 @@ def _muted_foreground(surface: str, foreground: str, hue: float, mode: str) -> s
     return _readable_foreground((surface,), 4.5, hue=0.52)
 
 
-def _non_colliding_hue(base_hue: float, avoid_hues: tuple[float, ...], min_distance: float = 0.055) -> float:
-    if not avoid_hues or min(_circular_hue_distance(base_hue, other) for other in avoid_hues) >= min_distance:
-        return base_hue
-    for magnitude in (0.06, 0.075, 0.09):
-        pair = [(base_hue + magnitude) % 1.0, (base_hue - magnitude) % 1.0]
-        valid = [c for c in pair if min(_circular_hue_distance(c, other) for other in avoid_hues) >= min_distance]
-        if valid:
-            return max(valid, key=lambda c: min(_circular_hue_distance(c, other) for other in avoid_hues))
-    candidates = [(base_hue + offset) % 1.0 for offset in (0.06, -0.06, 0.08, -0.08)]
-    return max(
-        candidates,
-        key=lambda candidate: min(_circular_hue_distance(candidate, other) for other in avoid_hues),
-    )
+def readable_color_on(
+    color: str, backgrounds: tuple[str, ...], minimum_ratio: float,
+) -> str:
+    """Preserve a mapped role if readable; otherwise solve all its backgrounds together."""
+    def passes(candidate: str) -> bool:
+        return all(contrast_ratio(candidate, background) >= minimum_ratio for background in backgrounds)
+
+    if passes(color):
+        return color
+    lightness, chroma, hue = _oklch_components(color)
+    origin = round(lightness * 200)
+    for distance in range(200):
+        for step in dict.fromkeys((origin - distance, origin + distance)):
+            if 2 <= step <= 198:
+                candidate = _oklch_color(hue, step / 200, chroma)
+                if candidate not in {"#000000", "#FFFFFF"} and passes(candidate):
+                    return candidate
+    raise ValueError("No color satisfies the contrast requirements on all managed backgrounds")
+
+
+def _seed_tint(chroma: float) -> float:
+    """Reduce near-neutral noise without a hue or chroma cutoff."""
+    return chroma * chroma / (chroma + 0.012)
+
+
+def _same_hue_readable(
+    hue: float, lightness: float, chroma: float, background: str, minimum_ratio: float,
+    *, darken: bool, minimum_step: int = 2, maximum_step: int = 198,
+) -> str:
+    """Adjust tone before sacrificing the hue; RGB gamut mapping caps chroma."""
+    first = min(maximum_step, max(minimum_step, round(lightness * 200)))
+    limit = minimum_step if darken else maximum_step
+    direction = -1 if darken else 1
+    for step in range(first, limit + direction, direction):
+        candidate = _oklch_color(hue, step / 200, chroma)
+        if candidate not in {"#000000", "#FFFFFF"} and contrast_ratio(candidate, background) >= minimum_ratio:
+            return candidate
+    raise ValueError("No same-hue sRGB tone satisfies the required contrast")
 
 
 def _generate_palette(seed_color: str, mode: str) -> dict[str, str]:
     seed = _to_hex(parse_hex_color(seed_color))
-    _lightness, seed_chroma, hue = _oklch_components(seed)
+    seed_lightness, seed_chroma, hue = _oklch_components(seed)
+    tint = _seed_tint(seed_chroma)
     if mode == "dark":
-        tonal_chroma = min(0.044, max(0.012, seed_chroma * 0.24))
+        tonal_chroma = min(0.044, tint * 0.30)
         background = _oklch_color(hue, 0.190, tonal_chroma)
         surface_subtle = _oklch_color(hue, 0.220, tonal_chroma)
         surface = _oklch_color(hue, 0.255, tonal_chroma)
         surface_raised = _oklch_color(hue, 0.300, tonal_chroma)
     else:
-        tonal_chroma = min(0.056, max(0.012, seed_chroma * 0.34))
+        tonal_chroma = min(0.056, tint * 0.39)
         background = _oklch_color(hue, 0.840, tonal_chroma)
         surface_subtle = _oklch_color(hue, 0.875, tonal_chroma)
         surface = _oklch_color(hue, 0.915, tonal_chroma)
@@ -513,26 +481,30 @@ def _generate_palette(seed_color: str, mode: str) -> dict[str, str]:
     foreground = _readable_foreground(
         (surface,), 7, minimum_lightness=2 if mode == "light" else 4
     )
-    muted_foreground = _muted_foreground(surface, foreground, hue, mode)
-    accent = _contrast_safe_accent(seed, surface, preserve_identity=True, allow_low_chroma=True)
-    _accent_lightness, accent_chroma, accent_hue = _oklch_components(accent)
+    muted_foreground = _muted_foreground(surface, foreground, hue, mode, min(0.015, tint * 0.35))
+    darken = mode == "light"
+    accent = _same_hue_readable(
+        hue, min(0.82, max(0.32, seed_lightness)), min(0.17, tint),
+        surface, 3, darken=darken, minimum_step=16, maximum_step=184,
+    )
     surface_lightness = _oklch_components(surface)[0]
-    selection_chroma = min(0.095, max(0.025, accent_chroma * 0.50)) if seed_chroma >= 0.035 else 0.02
+    selection_chroma = min(0.095, tint * 0.50)
     selection_lightness = 0.78 if mode == "light" else 0.37
-    selection_background = _oklch_color(accent_hue, selection_lightness, selection_chroma)
+    selection_background = _oklch_color(hue, selection_lightness, selection_chroma)
     if (
         contrast_ratio(selection_background, surface) < 1.35
         or contrast_ratio(_readable_foreground((selection_background,), 4.5), selection_background) < 4.5
     ):
-        selection_background = _oklch_color(accent_hue, 0.74 if mode == "light" else 0.41, selection_chroma)
-    border_chroma = min(0.058, max(0.014, seed_chroma * 0.30)) if seed_chroma >= 0.035 else 0.012
+        selection_background = _oklch_color(hue, 0.74 if mode == "light" else 0.41, selection_chroma)
+    border_chroma = min(0.058, tint * 0.38)
     border_lightness = surface_lightness - 0.11 if mode == "light" else surface_lightness + 0.13
-    border = _oklch_color(accent_hue, max(0.08, min(0.92, border_lightness)), border_chroma)
+    border = _oklch_color(hue, max(0.08, min(0.92, border_lightness)), border_chroma)
     if contrast_ratio(border, surface) < 1.25:
-        border = _oklch_color(accent_hue, max(0.08, min(0.92, surface_lightness - 0.16 if mode == "light" else surface_lightness + 0.18)), border_chroma)
-    accent_text_hue = hue if seed_chroma >= 0.035 else 0.68
-    accent_text = _semantic_text_color((surface,), 4.5, accent_text_hue)
-    accent_actual_hue = _oklch_components(accent_text)[2]
+        border = _oklch_color(hue, max(0.08, min(0.92, surface_lightness - 0.16 if mode == "light" else surface_lightness + 0.18)), border_chroma)
+    accent_text = _same_hue_readable(
+        hue, 0.43 if darken else 0.76, min(0.13, tint * 1.6),
+        surface, 4.5, darken=darken,
+    )
     semantic_base = (
         ("error_text", 0.07),
         ("warning_text", 0.19),
@@ -541,16 +513,7 @@ def _generate_palette(seed_color: str, mode: str) -> dict[str, str]:
         ("info_text", 0.70),
         ("purple_text", 0.83),
     )
-    resolved_semantic_hues: dict[str, float] = {}
-    all_default_hues = {role_name: default_hue for role_name, default_hue in semantic_base}
-    for role_name, default_hue in semantic_base:
-        other_defaults = tuple(
-            resolved_semantic_hues.get(other_name, other_hue)
-            for other_name, other_hue in all_default_hues.items()
-            if other_name != role_name
-        )
-        avoid = ((accent_actual_hue,) + other_defaults) if seed_chroma >= 0.035 else other_defaults
-        resolved_semantic_hues[role_name] = _non_colliding_hue(default_hue, avoid)
+    resolved_semantic_hues = dict(semantic_base)
     fill_lightness = 0.56 if mode == "light" else 0.68
     error = _oklch_color(resolved_semantic_hues["error_text"], fill_lightness, 0.17)
     warning = _oklch_color(resolved_semantic_hues["warning_text"], 0.66 if mode == "light" else 0.76, 0.15)
@@ -589,11 +552,7 @@ def mode_independent_surface(seed_color: str) -> str:
     """Derive a mode-independent, low-chroma, mid-dark surface preserving Seed hue and white-icon contrast."""
     seed = _to_hex(parse_hex_color(seed_color))
     _seed_l, seed_chroma, hue = _oklch_components(seed)
-    chroma = (
-        min(0.042, max(0.016, seed_chroma * 0.22))
-        if seed_chroma >= 0.035
-        else min(0.012, seed_chroma * 0.5)
-    )
+    chroma = min(0.042, _seed_tint(seed_chroma) * 0.29)
     for step in range(44, 17, -1):
         candidate = _oklch_color(hue, step / 100, chroma)
         if candidate.upper() not in {"#000000", "#FFFFFF"} and contrast_ratio(candidate, "#FFFFFF") >= 4.5:
@@ -681,41 +640,8 @@ def generate_mode_palettes(seed_color: str) -> dict[str, dict[str, str]]:
     return palettes
 
 
-def generate_palette(seed_color: str, mode: str | None = None) -> dict[str, str]:
-    """Generate a mode palette; omitted mode preserves the v1 palette shape."""
-    if mode is None:
-        # Keep the public v1 helper stable for callers that only need the original
-        # semantic palette. Plans use the explicit mode form below.
-        seed = _to_hex(parse_hex_color(seed_color))
-        red, green, blue = parse_hex_color(seed)
-        hue, lightness, saturation = colorsys.rgb_to_hls(red / 255, green / 255, blue / 255)
-        background = _hls_color(hue, min(0.18, max(0.06, lightness * 0.38)), max(0.24, saturation * 0.72))
-        background_foreground = _chromatic_foreground((background,), 7)
-        foreground = _chromatic_foreground((seed,), 4.5)
-        accent = _contrast_safe_accent(seed, background)
-        palette = {
-            "background": background,
-            "background_foreground": background_foreground,
-            "surface": seed,
-            "foreground": foreground,
-            "muted_foreground": foreground,
-            "accent": accent,
-            "accent_text": _chromatic_foreground((seed,), 4.5, source_color=accent),
-            "accent_foreground": _chromatic_foreground((accent,), 4.5),
-            "selection_background": _blend(accent, background, 0.8),
-            "selection_foreground": _chromatic_foreground((_blend(accent, background, 0.8),), 4.5),
-            "border": "#4A4D59",
-            "error": "#F05252",
-            "error_text": _chromatic_foreground((seed,), 4.5, source_color="#F05252"),
-            "warning": "#F3B95F",
-            "warning_text": _chromatic_foreground((seed,), 4.5, source_color="#F3B95F"),
-            "success": "#42D392",
-            "success_text": _chromatic_foreground((seed,), 4.5, source_color="#42D392"),
-        }
-        errors = validate_palette(palette)
-        if errors:
-            raise ValueError("Generated palette failed validation: " + "; ".join(errors))
-        return palette
+def generate_palette(seed_color: str, mode: str = "dark") -> dict[str, str]:
+    """Return one variant from the same canonical dual-mode generator as Preview."""
     if mode not in {"light", "dark"}:
         raise ValueError("mode must be 'light' or 'dark'")
     return generate_mode_palettes(seed_color)[mode]

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from typing import Mapping
 
-from .palette import contrast_ratio, parse_hex_color, readable_text
+from .palette import contrast_ratio, parse_hex_color, readable_color_on
 
 
 @dataclass(frozen=True)
@@ -139,13 +139,24 @@ def terminal_palette_key(field: str) -> str:
     return next(mapping.palette_key for mapping in TERMINAL_FIELD_MAPPINGS if mapping.field == field)
 
 
+_INTERACTIVE_BORDER_BACKGROUNDS = {
+    "focusBorder": ("surface",),
+    "agentsChatInput.focusBorder": ("agentsChatInput.background",),
+    "inlineChatInput.focusBorder": ("inlineChatInput.background",),
+    "inputOption.activeBorder": ("inputOption.activeBackground",),
+    "list.focusOutline": ("list.focusBackground", "sidebar_surface"),
+    "radio.activeBorder": ("radio.activeBackground",),
+    "statusBar.focusBorder": ("statusBar.background",),
+}
+
+
 def vscode_theme_colors(
     palette: Mapping[str, str],
     mode: str,
     baseline: str = "1.140.0",
 ) -> dict[str, str]:
     contextual = {
-        "sidebar_surface": palette["surface"] if mode == "light" else palette["surface_subtle"],
+        "sidebar_surface": palette["surface_subtle"],
         "light_mode_surface": palette["surface"] if mode == "light" else palette["background"],
         "light_mode_foreground": palette["foreground"] if mode == "light" else palette["background_foreground"],
     }
@@ -192,8 +203,13 @@ def vscode_theme_colors(
         if mapping.text_class != "none" and paired not in {"not-applicable", "selection"}:
             backgrounds = [background_color(reference) for reference in paired.removeprefix("field:").split("|")]
             minimum = 7 if mapping.text_class == "dense-primary" else 4.5
-            for background in backgrounds:
-                colors[mapping.field] = readable_text(colors[mapping.field], background, minimum)
-            if any(contrast_ratio(colors[mapping.field], background) < minimum for background in backgrounds):
-                raise ValueError(f"{mapping.field} cannot satisfy its actual backgrounds")
+            try:
+                colors[mapping.field] = readable_color_on(colors[mapping.field], tuple(backgrounds), minimum)
+            except ValueError as error:
+                raise ValueError(f"{mapping.field} cannot satisfy its actual backgrounds") from error
+    for field, references in _INTERACTIVE_BORDER_BACKGROUNDS.items():
+        if field not in colors:
+            continue
+        backgrounds = tuple(background_color(reference) for reference in references)
+        colors[field] = readable_color_on(palette["accent"], backgrounds, 3)
     return colors

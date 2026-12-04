@@ -46,3 +46,5 @@ The accepted decisions about field coverage, the canonical Plan Palette set, use
 [ADR 0025](0025-isolate-chrome-theme-sync-for-primary-account.md) 记录 Chrome 主账号的主题同步隔离、按账号回滚和重启验收要求。
 
 [ADR 0026](0026-verify-antigravity-hub-background-cache.md) 记录 Antigravity Hub 启动背景缓存的回写行为与校验规则。
+
+[ADR 0027](0027-continuous-seed-color-palette.md) 记录全 sRGB 连续配色、目标验收边界及旧 Plan／快照的兼容性切断。

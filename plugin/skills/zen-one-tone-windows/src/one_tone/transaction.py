@@ -11,7 +11,10 @@ from typing import Any, Mapping
 
 from .adapters import AdapterResult, ThemeAdapter, UnsupportedAdapter
 from .inventory import inventory_groups, inventory_report
-from .plan import APPEARANCE_POLICY, Plan, PlanIntegrityError, compute_plan_hash
+from .plan import (
+    APPEARANCE_POLICY, Plan, PlanIntegrityError, compute_plan_hash,
+    copilot_preset_requires_opt_in, copilot_preset_skip_message,
+)
 from .storage import atomic_write_text, json_safe, validate_safe_component
 
 class TransactionStatus(str, Enum):
@@ -20,6 +23,9 @@ class TransactionStatus(str, Enum):
     PARTIAL = "PARTIAL"
     FAILED = "FAILED"
     ROLLED_BACK = "ROLLED_BACK"
+
+
+TRANSACTION_FORMAT_VERSION = 2
 
 
 @dataclass
@@ -35,6 +41,7 @@ class TransactionRecord:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "format_version": TRANSACTION_FORMAT_VERSION,
             "id": self.id,
             "plan_id": self.plan_id,
             "status": self.status.value,
@@ -47,6 +54,8 @@ class TransactionRecord:
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> TransactionRecord:
+        if payload.get("format_version") != TRANSACTION_FORMAT_VERSION:
+            raise ValueError("Legacy transaction snapshots are not supported by this version")
         validate_safe_component(payload["id"], "transaction_id")
         validate_safe_component(payload["plan_id"], "plan_id")
         for target in payload["targets"]:
@@ -301,6 +310,14 @@ def apply_plan(
     compensation_failed = False
 
     for target in plan.targets:
+        if target == "github-copilot" and copilot_preset_requires_opt_in(plan):
+            store.append_operation(record, target, "detect", AdapterResult(
+                target, "skipped", False, False, copilot_preset_skip_message(plan), requires_user_action=True,
+                metadata={"target_instance": plan.target_instances[target]},
+            ))
+            partial = True
+            unsuccessful_targets = True
+            continue
         adapter = adapters.get(target, UnsupportedAdapter(target))
         target_backup = store.backup_path_for(record.id, target)
         detected = adapter.detect()

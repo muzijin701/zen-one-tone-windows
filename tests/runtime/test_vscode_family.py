@@ -192,14 +192,19 @@ def test_editor_theme_maps_git_decorations_without_recoloring_sidebar_text():
     palette = plan.palette_for("light")
 
     assert colors["sideBar.foreground"] == palette["foreground"]
-    assert colors["gitDecoration.addedResourceForeground"] == palette["success_text"]
-    assert colors["gitDecoration.untrackedResourceForeground"] == palette["success_text"]
-    assert colors["gitDecoration.modifiedResourceForeground"] == palette["warning_text"]
-    assert colors["gitDecoration.renamedResourceForeground"] == palette["accent_text"]
-    assert colors["gitDecoration.submoduleResourceForeground"] == palette["accent_text"]
-    assert colors["gitDecoration.deletedResourceForeground"] == palette["error_text"]
-    assert colors["gitDecoration.conflictingResourceForeground"] == palette["error_text"]
-    assert colors["gitDecoration.ignoredResourceForeground"] == palette["muted_foreground"]
+    from one_tone.palette import _oklch_components
+
+    roles = {
+        "added": "success_text", "untracked": "success_text", "modified": "warning_text",
+        "renamed": "accent_text", "submodule": "accent_text", "deleted": "error_text",
+        "conflicting": "error_text", "ignored": "muted_foreground",
+    }
+    for state, role in roles.items():
+        color = colors[f"gitDecoration.{state}ResourceForeground"]
+        assert contrast_ratio(color, colors["sideBar.background"]) >= 4.5
+        if role != "muted_foreground":
+            difference = abs(_oklch_components(color)[2] - _oklch_components(palette[role])[2])
+            assert min(difference, 1 - difference) <= 0.04
 
 
 def test_editor_theme_uses_matching_foregrounds_for_surface_and_background():
@@ -240,7 +245,9 @@ def test_light_editor_theme_keeps_dense_primary_text_on_light_surfaces():
         "terminal.foreground",
     ):
         assert colors[field] == palette["foreground"]
-    for field in ("sideBar.background", "activityBar.background", "panel.background", "input.background"):
+    assert colors["sideBar.background"] == palette["surface_subtle"]
+    assert contrast_ratio(colors["sideBar.foreground"], colors["sideBar.background"]) >= 7
+    for field in ("activityBar.background", "panel.background", "input.background"):
         assert colors[field] in {palette["surface"], palette["surface_raised"]}
 
 

@@ -36,7 +36,10 @@ from .field_mappings import TERMINAL_APPEARANCE_FIELDS, TERMINAL_FIELD_MAPPINGS
 from .dsh_theme import DSH_BUNDLE_VERSION, DSH_INSTALL, DSH_MODE, theme_tokens
 from .inventory import inventory_groups
 from .palette import mode_independent_surface
-from .plan import Plan, PlanIntegrityError, create_plan, load_plan, save_plan
+from .plan import (
+    Plan, PlanIntegrityError, copilot_preset_requires_opt_in, copilot_preset_skip_message,
+    create_plan, load_plan, save_plan,
+)
 from .storage import json_safe
 from .transaction import TransactionStatus, TransactionStore, apply_plan, verify_plan
 
@@ -61,6 +64,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "--targets",
         default=",".join(DEFAULT_TARGETS),
         help="comma-separated target names (default: all supported targets)",
+    )
+    preview.add_argument(
+        "--allow-distant-copilot-preset", action="store_true",
+        help="allow the closest Copilot preset even if Preview reports a large color deviation",
     )
     preview.add_argument("--plans-dir", type=Path, default=runtime_dir / "plans")
     preview.add_argument("--transactions-dir", type=Path, default=runtime_dir / "transactions")
@@ -382,7 +389,24 @@ def _preview(args: argparse.Namespace) -> int:
     for target, result in detected.items():
         if result.status == "skipped":
             target_instances[target] = {"status": "skipped", "reason": result.message}
-    plan = create_plan(args.seed_color, targets, target_instances=target_instances)
+    plan = create_plan(
+        args.seed_color, targets, target_instances=target_instances,
+        allow_distant_copilot_preset=args.allow_distant_copilot_preset,
+    )
+    if detected.get("github-copilot") and plan.target_instances["github-copilot"].get("preset_name"):
+        result = detected["github-copilot"]
+        instance = plan.target_instances["github-copilot"]
+        skip = copilot_preset_requires_opt_in(plan)
+        detected["github-copilot"] = replace(
+            result, status="skipped" if skip else result.status,
+            message=copilot_preset_skip_message(plan) if skip else (
+                f"Closest GitHub Copilot preset: {instance['preset_name']!r} "
+                f"(mean OKLab distance {instance['preset_score']:.3f}); approximate, rendering untested"
+            ),
+            verified=False if skip else result.verified,
+            requires_user_action=skip,
+            metadata={**result.metadata, "target_instance": instance},
+        )
     path = save_plan(plan, args.plans_dir)
     unsupported_count = sum(result.status != "ok" for result in detected.values())
     if args.output == "json":

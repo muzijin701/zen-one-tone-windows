@@ -16,7 +16,7 @@ _Avoid_: 颜色字典、字段颜色
 
 **Theme anchor**
 
-Seed Color 在 Palette 中保留的身份和色相来源，用于生成 Accent 和主题强调状态；它不要求直接铺满大面积 Surface。
+**Seed Color** 在 **Palette** 中保留的视觉身份，用于 Accent 和主题强调状态，不要求铺满大面积 Surface。无彩色的身份是中性；略带色偏的近中性色保留轻微色调，不被替换为无关色相。
 
 _Avoid_: 所有背景必须使用的颜色
 
@@ -40,15 +40,21 @@ _Avoid_: 把原生派生主题当成逐字段校验的静态色板、声称已�
 
 **Preset-matched theme**
 
-One-Tone 在 Preview 阶段依据 `Seed Color` 于 OKLCH 空间从宿主固定的内置双模式预设目录中确定性选出视觉最接近的预设名并冻结进 `Plan`，写入宿主配置并跟随系统浅/深模式切换；因受限于固定预设集合而非精确色板或动态种子引擎，`Verify` 诚实报告 `partial`（标注 `preset_approximated`），且绝不篡改安装包二进制。
+受宿主内置双模式预设限制、以接近目标 **Palette** 为目标的主题。Preview 标注候选及偏差；超出容许偏差默认保留现状，明确接受后才应用，校验结果仍是近似而非精确匹配。
 
 _Avoid_: 声称精确还原 Seed Color、修改签名安装包注入色板、运行期临时猜测预设
 
 **Appearance-safe Palette**
 
-同时满足文字可读性、视觉层级区分和极简舒适度（Zen）的 Palette；它严格保证正文 `7:1` 与功能/语义文字 `4.5:1`，在 OKLCH 中提供通透浅色与沉稳深色表面层级，区分柔和结构边框与高对比交互焦点边界，保持 Accent 色相身份，避免主色与代码语义色撞车，并禁止普通角色无理由坍缩为纯黑或纯白。
+同时满足文字可读性、视觉层级区分和极简舒适度（Zen）的 Palette；它严格保证正文 `7:1` 与功能/语义文字 `4.5:1`，在 OKLCH 中提供通透浅色与沉稳深色表面层级，区分柔和结构边框与高对比交互焦点边界，保持 Accent 色相身份，保持同一界面中的主色强调与语义状态可辨，并禁止普通角色无理由坍缩为纯黑或纯白。
 
 _Avoid_: 只通过对比度检查的 Palette、把所有装饰边框都强制高对比度
+
+**Semantic status color**
+
+表达错误、警告、成功等状态含义的 **Visual role**，其语义独立于 **Theme anchor**。它可以和主题强调同属一个色系，但在同一界面中必须能区分两者，不能只依赖色相辨认。
+
+_Avoid_: 主色变体、仅凭色相表达状态
 
 **Structural border**
 
@@ -142,7 +148,7 @@ _Avoid_: 提示符、命令输出、ANSI 语义文字
 
 **Neutral primary text**
 
-供 Dense primary text 使用的低色度、接近中性的文字角色；它可以脱离 Seed Color 的色相，以保持阅读清晰度，而 Seed Color 身份由 Tonal surface、Accent 和语义状态保留。
+供 Dense primary text 使用的低色度、接近中性的文字角色；它可以脱离 Seed Color 的色相，以保持阅读清晰度，而 **Seed Color** 的身份由 **Tonal surface** 和主题强调角色体现。
 _Avoid_: 带主题色的所有文字、纯黑兜底
 
 **Prediction foreground**

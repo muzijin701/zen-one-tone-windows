@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from math import hypot
 
-from .palette import _oklch_components
+from .palette import _oklab_components, _oklab_delta_e, generate_mode_palettes
 
 GITHUB_COPILOT_CATALOG_VERSION = "1.6.0"
 THEME_SETTINGS_VERSION = 7
@@ -85,39 +87,43 @@ GITHUB_COPILOT_PRESETS_BY_NAME: dict[str, GitHubCopilotPreset] = {
 }
 
 
-def _circular_hue_distance(first: float, second: float) -> float:
-    delta = abs(first - second) % 1.0
-    return min(delta, 1.0 - delta)
+# Distances are in OKLab's normalized units, against the generated dual-mode
+# target. Use both the average and the worst visible role for the opt-in gate.
+COPILOT_MAX_MEAN_DISTANCE = 0.11
+COPILOT_MAX_ROLE_DISTANCE = 0.16
 
 
-def _preset_score(seed_color: str, preset: GitHubCopilotPreset) -> float:
-    _, seed_chroma, seed_hue = _oklch_components(seed_color)
-    _, light_chroma, light_hue = _oklch_components(preset.light_bg)
-    _, dark_chroma, dark_hue = _oklch_components(preset.dark_bg)
-    _, light_accent_chroma, light_accent_hue = _oklch_components(preset.light_accent)
-    _, dark_accent_chroma, dark_accent_hue = _oklch_components(preset.dark_accent)
-
-    if seed_chroma < 0.03:
-        return (light_chroma + dark_chroma) * 2.0 + (light_accent_chroma + dark_accent_chroma) * 1.5
-
-    def _slot_distance(chroma: float, hue: float, chroma_floor: float) -> float:
-        if chroma < chroma_floor:
-            return 0.42 + (chroma_floor - chroma) * 2.0
-        return _circular_hue_distance(seed_hue, hue) * 2.0 + max(0.0, 0.04 - chroma) * 1.5
-
-    return (
-        0.25 * _slot_distance(light_chroma, light_hue, 0.008)
-        + 0.30 * _slot_distance(dark_chroma, dark_hue, 0.015)
-        + 0.225 * _slot_distance(light_accent_chroma, light_accent_hue, 0.03)
-        + 0.225 * _slot_distance(dark_accent_chroma, dark_accent_hue, 0.03)
-    )
+def preset_distances(palettes: Mapping[str, Mapping[str, str]], preset: GitHubCopilotPreset) -> dict[str, float]:
+    return {
+        f"{mode}_{role}": _oklab_delta_e(
+            palettes[mode][role], getattr(preset, f"{mode}_{'bg' if role == 'surface' else 'accent'}")
+        )
+        for mode in ("light", "dark")
+        for role in ("surface", "accent")
+    }
 
 
-def match_github_copilot_preset(seed_color: str) -> tuple[GitHubCopilotPreset, float]:
-    """Select the perceptually closest dual-mode GitHub Copilot preset in OKLCH space."""
-    scored = sorted(
-        ((round(_preset_score(seed_color, preset), 6), preset.name, preset) for preset in GITHUB_COPILOT_PRESETS),
-        key=lambda item: (item[0], item[1]),
-    )
-    score, _, best = scored[0]
-    return best, round(score, 4)
+def match_github_copilot_preset(
+    seed_color: str, *, palettes: Mapping[str, Mapping[str, str]] | None = None,
+) -> tuple[GitHubCopilotPreset, float]:
+    """Select a dual-mode preset by its background and accent error."""
+    if palettes is None:
+        palettes = generate_mode_palettes(seed_color)
+
+    def ranking(preset: GitHubCopilotPreset) -> tuple[float, float, str]:
+        distances = tuple(preset_distances(palettes, preset).values())
+        # When a target is nearly neutral, giving it an unrelated tint is
+        # worse than a small change in tone. Fade that preference in smoothly.
+        tint_penalties = []
+        for mode in ("light", "dark"):
+            for role, slot in (("surface", "bg"), ("accent", "accent")):
+                _, a, b = _oklab_components(palettes[mode][role])
+                _, candidate_a, candidate_b = _oklab_components(getattr(preset, f"{mode}_{slot}"))
+                neutrality = 0.025 / (0.025 + hypot(a, b))
+                tint_penalties.append(neutrality * hypot(a - candidate_a, b - candidate_b))
+        # A single badly mismatched role should not disappear in the mean.
+        return (round(sum(distances) / 4 + 0.25 * max(distances) + sum(tint_penalties) / 4, 8),
+                round(max(distances), 8), preset.name)
+
+    best = min(GITHUB_COPILOT_PRESETS, key=ranking)
+    return best, sum(preset_distances(palettes, best).values()) / 4

@@ -292,3 +292,19 @@ def test_transaction_store_rejects_filename_and_payload_id_mismatch(tmp_path):
 
     with pytest.raises(ValueError, match="ID mismatch"):
         store.load(record.id)
+
+
+def test_legacy_transaction_is_not_loaded_or_pruned(tmp_path):
+    import json
+
+    store = TransactionStore(tmp_path)
+    legacy = store.create(create_plan("#808080", ["windows"]))
+    path = store.path_for(legacy.id) / "transaction.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload.pop("format_version")
+    payload["status"] = "APPLIED"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="Legacy transaction"):
+        store.rollback(legacy.id, {})
+    assert store.prune(keep=1) == []
+    assert path.is_file()

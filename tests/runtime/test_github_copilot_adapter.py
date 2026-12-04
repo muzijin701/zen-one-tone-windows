@@ -100,13 +100,52 @@ def test_github_copilot_preset_catalog_integrity():
             parse_hex_color(hex_color)
 
 
-def test_oklch_preset_matching_selects_expected_hue_and_neutral_presets():
-    assert match_github_copilot_preset("#22C55E")[0].name == "Django Reborn Again"
-    assert match_github_copilot_preset("#0EA5E9")[0].name == "Blue Dolphin"
-    assert match_github_copilot_preset("#6B7280")[0].name == "Monochrome Stone"
-    assert match_github_copilot_preset("#F97316")[0].name == "Monokai Pro Spectrum"
-    violet_name, _ = match_github_copilot_preset("#7C3AED")
-    assert violet_name.name in {"Polychrome", "Cyberdyne", "Shades of Purple"}
+def test_copilot_matching_scores_both_modes_and_avoids_forcing_warm_gray_to_orange():
+    from one_tone.github_copilot_presets import preset_distances
+    from one_tone.palette import generate_mode_palettes
+
+    seed = "#8A7A6A"
+    palettes = generate_mode_palettes(seed)
+    best, score = match_github_copilot_preset(seed, palettes=palettes)
+    assert (best, score) == match_github_copilot_preset(seed)
+    assert best.name == "Monochrome Stone"
+    distances = preset_distances(palettes, best)
+    assert set(distances) == {"light_surface", "dark_surface", "light_accent", "dark_accent"}
+    assert score == sum(distances.values()) / 4
+    old_orange = GITHUB_COPILOT_PRESETS_BY_NAME["IC Orange PPL"]
+    assert score < sum(preset_distances(palettes, old_orange).values()) / 4
+
+
+def test_distant_copilot_preset_does_not_snapshot_or_close_app_without_opt_in(tmp_path):
+    from one_tone.plan import load_plan, save_plan
+
+    db = _create_copilot_db(tmp_path / "data.db", theme_row=_default_theme_row())
+    before = db.read_bytes()
+    probe_calls = []
+    adapter = GitHubCopilotAdapter(
+        data_db_path=db, process_probe=lambda: (probe_calls.append("probe") or ("stopped", "test")),
+    )
+    instance = {"github-copilot": adapter.target_instance()}
+    plan = create_plan("#FFFF00", ["github-copilot"], target_instances=instance)
+    details = plan.target_instances["github-copilot"]
+    assert details["preset_outside_tolerance"] is True
+    assert details["allow_distant_preset"] is False
+    store = TransactionStore(tmp_path / "transactions")
+    result = apply_plan(plan, {"github-copilot": adapter}, store, confirm=True)
+    assert [op["operation"] for op in result.results["github-copilot"]] == ["detect"]
+    assert result.results["github-copilot"][0]["status"] == "skipped"
+    assert probe_calls == []
+    assert db.read_bytes() == before
+
+    opted_in = create_plan("#FFFF00", ["github-copilot"], target_instances=instance, allow_distant_copilot_preset=True)
+    path = save_plan(opted_in, tmp_path)
+    loaded = load_plan(path.stem, tmp_path)
+    assert loaded.target_instances["github-copilot"]["allow_distant_preset"] is True
+    assert loaded.target_instances["github-copilot"]["preset_name"] == details["preset_name"]
+    result = apply_plan(loaded, {"github-copilot": adapter}, store, confirm=True)
+    assert result.status == TransactionStatus.PARTIAL
+    assert probe_calls
+    assert _read_db_rows(db)[0]["state"]["themeName"] == details["preset_name"]
 
 
 def test_discovery_precedence_and_fail_closed_validation(tmp_path, monkeypatch):
@@ -160,7 +199,7 @@ def test_detect_snapshot_apply_verify_rollback_round_trip(tmp_path):
 
     plan = create_plan("#22C55E", ["github-copilot"], target_instances={"github-copilot": adapter.target_instance()})
     matched_name = plan.target_instances["github-copilot"]["preset_name"]
-    assert matched_name == "Django Reborn Again"
+    assert matched_name == match_github_copilot_preset("#22C55E")[0].name
 
     store = TransactionStore(tmp_path / "transactions")
     record = apply_plan(plan, {"github-copilot": adapter}, store, confirm=True)
@@ -170,11 +209,11 @@ def test_detect_snapshot_apply_verify_rollback_round_trip(tmp_path):
     assert apply_op["status"] == "partial"
     assert verify_op["status"] == "partial"
     assert verify_op["verified"] is True
-    assert verify_op["metadata"]["matched_preset"] == "Django Reborn Again"
+    assert verify_op["metadata"]["matched_preset"] == matched_name
 
     theme_after, fp_after, sessions_after = _read_db_rows(db_path)
     assert theme_after["version"] == 7
-    assert theme_after["state"]["themeName"] == "Django Reborn Again"
+    assert theme_after["state"]["themeName"] == matched_name
     assert theme_after["state"]["mode"] == "system"
     assert theme_after["state"]["terminalMode"] == "system"
     # Preserved preferences & unrelated sessions table
@@ -186,7 +225,7 @@ def test_detect_snapshot_apply_verify_rollback_round_trip(tmp_path):
     assert theme_after["state"]["codeFontScale"] == 115
     assert theme_after["state"]["showPointerOnHover"] is True
     assert theme_after["state"]["recentThemes"] == ["Nord Midnight"]
-    assert fp_after == {"mode": "system", "tone": "light", "color": [236, 244, 240, 255]}
+    assert fp_after == {"mode": "system", "tone": "light", "color": [*parse_hex_color(plan.target_instances["github-copilot"]["light_bg"]), 255]}
     assert sessions_after == [("sess-1", "Initial Session")]
 
     # Mode-switching invariance: Verify still passes when Windows app mode flips to dark
@@ -232,9 +271,9 @@ def test_missing_theme_row_is_inserted_on_apply_and_deleted_on_rollback(tmp_path
     assert record.status == TransactionStatus.PARTIAL
     theme_after, fp_after, _ = _read_db_rows(db_path)
     assert theme_after["version"] == 7
-    assert theme_after["state"]["themeName"] == "Blue Dolphin"
+    assert theme_after["state"]["themeName"] == plan.target_instances["github-copilot"]["preset_name"]
     assert theme_after["state"]["mode"] == "system"
-    assert fp_after == {"mode": "system", "tone": "dark", "color": [0, 105, 132, 255]}
+    assert fp_after == {"mode": "system", "tone": "dark", "color": [*parse_hex_color(plan.target_instances["github-copilot"]["dark_bg"]), 255]}
 
     rb = store.rollback(record.id, {"github-copilot": adapter})
     assert rb.status == TransactionStatus.ROLLED_BACK

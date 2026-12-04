@@ -11,10 +11,13 @@ from typing import Any, Iterable, Mapping
 
 from .palette import REQUIRED_KEYS, generate_mode_palettes, parse_hex_color, validate_mode_coherence, validate_palette
 from .github_copilot_presets import (
+    COPILOT_MAX_MEAN_DISTANCE,
+    COPILOT_MAX_ROLE_DISTANCE,
     GITHUB_COPILOT_CATALOG_VERSION,
     GITHUB_COPILOT_PRESETS_BY_NAME,
     THEME_SETTINGS_VERSION,
     match_github_copilot_preset,
+    preset_distances,
 )
 from .dsh_theme import DSH_VERSION
 from .inventory import expected_capabilities
@@ -22,7 +25,8 @@ from .editor_instance import validate_editor_instance
 from .storage import atomic_write_text, validate_safe_component
 
 APPEARANCE_POLICY = {
-    "revision": "2026-12-04.v18",
+    "revision": "2026-12-04.v19",
+    "palette_algorithm": "continuous-srgb-v1",
     "windows.EnableTransparency": 0,
     "windows.taskbar_custom_mode": "shell_dark_preserve_app_mode",
     "windows.single_value_surfaces": "mode_independent_seed_derived_with_idesktopwallpaper",
@@ -97,6 +101,20 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}-{now}-{uuid.uuid4().hex[:6]}"
 
 
+def copilot_preset_requires_opt_in(plan: Plan) -> bool:
+    instance = plan.target_instances.get("github-copilot", {})
+    return instance.get("preset_outside_tolerance") is True and instance.get("allow_distant_preset") is not True
+
+
+def copilot_preset_skip_message(plan: Plan) -> str:
+    instance = plan.target_instances["github-copilot"]
+    return (
+        f"GitHub Copilot kept its current theme: {instance['preset_name']!r} exceeds the preset distance limit "
+        f"(mean OKLab distance {instance['preset_score']:.3f}). "
+        "Review the candidate in Preview; use --allow-distant-copilot-preset for a new Plan only if acceptable."
+    )
+
+
 def create_plan(
     seed_color: str,
     targets: Iterable[str],
@@ -104,6 +122,8 @@ def create_plan(
     created_at: datetime | None = None,
     mode: str = "dark",
     target_instances: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    allow_distant_copilot_preset: bool = False,
 ) -> Plan:
     normalized_seed = "#" + "".join(f"{channel:02X}" for channel in parse_hex_color(seed_color))
     normalized_targets = tuple(sorted({
@@ -128,9 +148,14 @@ def create_plan(
     if "github-copilot" in normalized_targets:
         copilot_instance = normalized_instances.get("github-copilot")
         if isinstance(copilot_instance, dict) and copilot_instance.get("status") == "ok":
-            matched_preset, matched_score = match_github_copilot_preset(normalized_seed)
+            matched_preset, matched_score = match_github_copilot_preset(normalized_seed, palettes=palettes)
             copilot_instance["preset_name"] = matched_preset.name
-            copilot_instance["preset_score"] = matched_score
+            distances = preset_distances(palettes, matched_preset)
+            distant = matched_score > COPILOT_MAX_MEAN_DISTANCE or max(distances.values()) > COPILOT_MAX_ROLE_DISTANCE
+            copilot_instance["preset_score"] = round(matched_score, 6)
+            copilot_instance["preset_distances"] = {role: round(distance, 6) for role, distance in distances.items()}
+            copilot_instance["preset_outside_tolerance"] = distant
+            copilot_instance["allow_distant_preset"] = bool(allow_distant_copilot_preset)
             copilot_instance["preset_catalog_version"] = GITHUB_COPILOT_CATALOG_VERSION
             copilot_instance["light_bg"] = matched_preset.light_bg
             copilot_instance["dark_bg"] = matched_preset.dark_bg
@@ -283,6 +308,17 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
                 raise PlanIntegrityError(f"Plan github-copilot data_db_path must be absolute for {plan_id}")
             if str(instance["preset_name"]) not in GITHUB_COPILOT_PRESETS_BY_NAME:
                 raise PlanIntegrityError(f"Plan github-copilot preset_name is invalid for {plan_id}")
+            preset = GITHUB_COPILOT_PRESETS_BY_NAME[str(instance["preset_name"])]
+            distances = preset_distances(palettes, preset)
+            mean_distance = sum(distances.values()) / len(distances)
+            should_skip = mean_distance > COPILOT_MAX_MEAN_DISTANCE or max(distances.values()) > COPILOT_MAX_ROLE_DISTANCE
+            if (
+                type(instance.get("allow_distant_preset")) is not bool
+                or instance.get("preset_outside_tolerance") is not should_skip
+                or instance.get("preset_score") != round(mean_distance, 6)
+                or instance.get("preset_distances") != {role: round(distance, 6) for role, distance in distances.items()}
+            ):
+                raise PlanIntegrityError(f"Plan github-copilot preset distance policy is invalid for {plan_id}")
             schema_version = instance.get("schema_version")
             if type(schema_version) is not int or schema_version != THEME_SETTINGS_VERSION:
                 raise PlanIntegrityError(f"Plan github-copilot schema_version is invalid for {plan_id}")

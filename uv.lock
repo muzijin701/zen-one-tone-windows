@@ -74,7 +74,7 @@ wheels = [
 
 [[package]]
 name = "zen-computer-marketplace-dev"
-version = "0.1.3"
+version = "0.2.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]

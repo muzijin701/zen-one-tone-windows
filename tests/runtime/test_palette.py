@@ -8,6 +8,7 @@ from one_tone.palette import (
     _oklab_delta_e,
     _oklch_components,
     contrast_ratio,
+    generate_mode_palettes,
     generate_palette,
     mode_independent_inactive_titlebar,
     mode_independent_surface,
@@ -47,14 +48,10 @@ def test_parse_hex_color_rejects_invalid_value():
 def test_generate_palette_contains_required_semantic_colors_and_passes_contrast():
     palette = generate_palette("#7C3AED")
 
-    assert set(palette) == {
-        "background", "background_foreground", "surface", "foreground", "muted_foreground",
-        "accent", "accent_text", "accent_foreground", "selection_background",
-        "selection_foreground", "border", "error", "error_text", "warning", "warning_text",
-        "success", "success_text",
-    }
+    assert {"accent_text", "error_text", "warning_text", "success_text", "surface_subtle",
+            "surface_raised", "info_text", "purple_text", "cyan_text"} <= set(palette)
     assert validate_palette(palette) == []
-    assert palette["surface"] == "#7C3AED"
+    assert palette["surface"] != "#7C3AED"
     assert contrast_ratio(palette["background_foreground"], palette["background"]) >= 7
     assert contrast_ratio(palette["foreground"], palette["surface"]) >= 4.5
     assert contrast_ratio(palette["muted_foreground"], palette["surface"]) >= 4.5
@@ -79,25 +76,25 @@ def test_green_seed_tints_background_and_surface():
     palette = generate_palette("#00A86B")
 
     assert palette["background"] != "#111318"
-    assert palette["surface"] == "#00A86B"
+    assert palette["surface"] != "#00A86B"
     assert contrast_ratio(palette["foreground"], palette["surface"]) >= 4.5
     assert palette["foreground"] not in {"#000000", "#FFFFFF"}
     assert contrast_ratio(palette["accent_text"], palette["surface"]) >= 4.5
     assert int(palette["background"][3:5], 16) > int(palette["background"][5:7], 16)
 
 
-def test_legacy_single_palette_keeps_the_seed_surface_and_accent_hue():
+def test_default_palette_uses_the_canonical_dark_variant_and_keeps_accent_hue():
     palette = generate_palette("#7C3AED")
 
-    assert palette["surface"] == "#7C3AED"
+    assert palette == generate_mode_palettes("#7C3AED")["dark"]
     assert _oklch_hue_distance("#7C3AED", palette["accent"]) <= 0.04
 
 
-def test_surface_text_uses_the_4_5_minimum_to_preserve_more_seed_colors():
+def test_default_palette_enforces_dense_primary_text_contrast():
     palette = generate_palette("#10B981")
 
     ratio = contrast_ratio(palette["foreground"], palette["surface"])
-    assert 4.5 <= ratio < 5.5
+    assert ratio >= 7
 
 
 def test_light_dense_primary_text_is_opaque_neutral_and_7_to_1():
@@ -164,7 +161,7 @@ def test_explicit_modes_keep_seed_anchor_and_separate_tonal_surface_roles():
         assert abs(_oklch_components(palette["surface_raised"])[0] - _oklch_components(palette["surface"])[0]) >= 0.025
 
 
-def test_zen_palette_avoids_seed_semantic_collisions_and_keeps_structural_borders_gentle():
+def test_zen_palette_preserves_status_hue_families_and_gentle_structural_borders():
     for seed in ("#22C55E", "#3B82F6", "#F59E0B", "#EF4444"):
         for mode in ("light", "dark"):
             palette = generate_palette(seed, mode)
@@ -175,7 +172,9 @@ def test_zen_palette_avoids_seed_semantic_collisions_and_keeps_structural_border
             assert contrast_ratio(palette["selection_foreground"], palette["selection_background"]) >= 4.5
             for role in ("error_text", "warning_text", "success_text", "info_text", "purple_text", "cyan_text"):
                 assert contrast_ratio(palette[role], palette["surface"]) >= 4.5
-                assert _oklch_hue_distance(palette["accent_text"], palette[role]) >= 0.045
+            for role, hue in {"error_text": 0.07, "warning_text": 0.19, "success_text": 0.42}.items():
+                actual_hue = _oklch_components(palette[role])[2]
+                assert min(abs(actual_hue - hue), 1 - abs(actual_hue - hue)) <= 0.05
             assert 0.035 <= _oklch_components(palette["surface"])[1] <= 0.06
 
 
@@ -289,3 +288,63 @@ def test_mode_independent_surfaces_preserve_hue_contrast_and_separation():
 
         assert abs(inactive_l - backdrop_l) >= 0.06
         assert _oklab_delta_e(inactive, shell_accent) >= 0.06
+
+
+def test_theme_roles_do_not_amplify_neutral_seed_noise():
+    from one_tone.palette import _oklab_delta_e
+
+    roles = ("background", "surface", "surface_subtle", "surface_raised",
+             "accent", "accent_text", "selection_background", "border")
+    for anchor in ("#000000", "#808080", "#FFFFFF"):
+        for palette in generate_mode_palettes(anchor).values():
+            assert all(len(set(bytes.fromhex(palette[role][1:]))) == 1 for role in roles)
+    base = generate_mode_palettes("#808080")
+    for seed in ("#818080", "#808180", "#808081", "#7F8080", "#807F80", "#80807F"):
+        palettes = generate_mode_palettes(seed)
+        for mode in base:
+            for role in roles:
+                assert _oklab_delta_e(base[mode][role], palettes[mode][role]) <= 0.015
+
+
+@pytest.mark.parametrize("hue", range(0, 360, 30))
+def test_adjacent_seed_updates_are_continuous_across_hues(hue):
+    from one_tone.palette import _oklab_delta_e, _oklch_color
+
+    seeds = [_oklch_color(hue / 360, 0.60, c) for c in (0.031, 0.04)]
+    first, second = map(generate_mode_palettes, seeds)
+    for mode in first:
+        for role in ("accent", "accent_text", "surface", "selection_background", "border"):
+            assert _oklab_delta_e(first[mode][role], second[mode][role]) < 0.055
+        for seed, palette in zip(seeds, (first[mode], second[mode])):
+            assert _oklch_hue_distance(seed, palette["accent_text"]) < 0.045
+            assert contrast_ratio(palette["accent_text"], palette["surface"]) >= 4.5
+
+
+@pytest.mark.parametrize("seed", ("#000000", "#FFFF00", "#8A7A6A", "#0000FF", "#00FF00"))
+def test_editor_roles_use_actual_adjacent_backgrounds(seed):
+    from one_tone.field_mappings import _INTERACTIVE_BORDER_BACKGROUNDS, vscode_theme_colors
+
+    for mode, palette in generate_mode_palettes(seed).items():
+        colors = vscode_theme_colors(palette, mode)
+        assert colors["editor.background"] != colors["sideBar.background"]
+        for field, references in _INTERACTIVE_BORDER_BACKGROUNDS.items():
+            for reference in references:
+                background = colors.get(reference) or (
+                    palette["surface_subtle"] if reference == "sidebar_surface" else palette[reference]
+                )
+                assert contrast_ratio(colors[field], background) >= 3
+
+
+@pytest.mark.parametrize("seed", (
+    "#%02X%02X%02X" % (red, green, blue)
+    for red in (0, 128, 255) for green in (0, 128, 255) for blue in (0, 128, 255)
+))
+def test_rgb_cube_preserves_both_modes_and_editor_mapping(seed):
+    from one_tone.field_mappings import vscode_theme_colors
+
+    palettes = generate_mode_palettes(seed)
+    assert not validate_mode_coherence(seed, palettes)
+    for mode, palette in palettes.items():
+        colors = vscode_theme_colors(palette, mode)
+        assert contrast_ratio(colors["editor.foreground"], colors["editor.background"]) >= 7
+        assert contrast_ratio(colors["focusBorder"], colors["editor.background"]) >= 3

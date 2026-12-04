@@ -13,7 +13,7 @@ def _chrome_instance(tmp_path):
     return pref, {"status": "ok", "preferences_path": str(pref), "profile": "Default", "source": "explicit", "sync_isolation_required": False, "sync_mode": "local"}
 
 
-def test_old_plan_requires_preview_without_blocking_historical_rollback(tmp_path):
+def test_old_plan_requires_preview_new_format_rollback_does_not_reload_plan(tmp_path):
     from one_tone.transaction import TransactionStore, apply_plan
     from one_tone.adapters.chrome import ChromeAdapter
     pref, instance = _chrome_instance(tmp_path)
@@ -330,7 +330,8 @@ def test_plan_validates_frozen_github_copilot_target_instance(tmp_path):
         plan_id="plan-copilot-valid-001",
         target_instances={"github-copilot": {"status": "ok", "data_db_path": str(db_path), "schema_version": 7}},
     )
-    assert valid_plan.target_instances["github-copilot"]["preset_name"] == "Django Reborn Again"
+    assert valid_plan.target_instances["github-copilot"]["preset_name"]
+    assert valid_plan.target_instances["github-copilot"]["allow_distant_preset"] is False
     save_plan(valid_plan, tmp_path)
     assert load_plan("plan-copilot-valid-001", tmp_path) == valid_plan
 

@@ -120,10 +120,14 @@ def _preset_for_plan(plan: Plan, instance: Mapping[str, Any] | None = None) -> t
             raise ValueError(f"Unknown frozen GitHub Copilot preset: {name!r}")
         score = frozen.get("preset_score")
         return preset, float(score) if isinstance(score, (int, float)) else 0.0
-    return match_github_copilot_preset(plan.seed_color)
+    return match_github_copilot_preset(plan.seed_color, palettes=plan.palettes)
 
 
 def _generated_values(plan: Plan) -> dict[str, Any]:
+    from ..plan import copilot_preset_requires_opt_in
+
+    if copilot_preset_requires_opt_in(plan):
+        return {}
     preset, _ = _preset_for_plan(plan)
     return {
         "app_state.theme-settings-v2.state.themeName": preset.name,
@@ -520,6 +524,10 @@ class GitHubCopilotAdapter:
         return self.apply(plan, backup_dir=backup_dir)
 
     def apply(self, plan: Plan, *, backup_dir: Path | None = None) -> AdapterResult:
+        from ..plan import copilot_preset_requires_opt_in, copilot_preset_skip_message
+
+        if copilot_preset_requires_opt_in(plan):
+            return self._skip(copilot_preset_skip_message(plan), instance=plan.target_instances[self.target])
         expected_snapshot: tuple[str, str] | None = None
         if backup_dir is not None:
             ok_guard, expected_snapshot, guard_err = self._read_snapshot_guard(backup_dir)
@@ -644,6 +652,10 @@ class GitHubCopilotAdapter:
         )
 
     def verify(self, plan: Plan) -> AdapterResult:
+        from ..plan import copilot_preset_requires_opt_in, copilot_preset_skip_message
+
+        if copilot_preset_requires_opt_in(plan):
+            return self._skip(copilot_preset_skip_message(plan), instance=plan.target_instances[self.target])
         instance = self._resolve_instance()
         if instance.get("status") != "ok" or not instance.get("data_db_path"):
             return self._skip(str(instance.get("reason") or "GitHub Copilot target not found"))
