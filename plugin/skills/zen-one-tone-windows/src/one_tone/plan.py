@@ -22,7 +22,7 @@ from .editor_instance import validate_editor_instance
 from .storage import atomic_write_text, validate_safe_component
 
 APPEARANCE_POLICY = {
-    "revision": "2026-12-04.v17",
+    "revision": "2026-12-04.v18",
     "windows.EnableTransparency": 0,
     "windows.taskbar_custom_mode": "shell_dark_preserve_app_mode",
     "windows.single_value_surfaces": "mode_independent_seed_derived_with_idesktopwallpaper",
@@ -31,7 +31,7 @@ APPEARANCE_POLICY = {
     "chatgpt-app.appearanceTheme": "system",
     "matlab.MATLABTheme": "System",
     "matlab.contrast_guard": "body>=7.0;syntax>=4.5-across-surface-and-highlights",
-    "chrome": "native_preferences_system_following_tonal_spot_clean_ntp_sync_isolated",
+    "chrome": "native_preferences_system_following_tonal_spot_primary_account_sync_isolation",
     "github-copilot": "preset_matched_system_following_sqlite_field_level",
     "deepseek-harness": "desktop_profile_system_mode_dual_token_bundle_managed_shutdown",
     "live_process_shutdown": "graceful_3s_then_force_no_relaunch",
@@ -262,8 +262,18 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
             if not Path(str(instance["config_path"])).is_absolute():
                 raise PlanIntegrityError(f"Plan chatgpt-app config_path must be absolute for {plan_id}")
         if target == "chrome" and status == "ok":
-            if type(instance.get("sync_isolation_required")) is not bool:
-                raise PlanIntegrityError(f"Plan chrome sync_isolation_required is invalid for {plan_id}")
+            required = instance.get("sync_isolation_required")
+            mode = instance.get("sync_mode")
+            fingerprint = instance.get("account_fingerprint")
+            if type(required) is not bool or mode not in ("local", "legacy", "account"):
+                raise PlanIntegrityError(f"Plan chrome sync policy is invalid for {plan_id}")
+            has_fingerprint = isinstance(fingerprint, str) and re.fullmatch(r"[0-9a-f]{64}", fingerprint) is not None
+            if (
+                (fingerprint is not None and not has_fingerprint)
+                or (mode == "local" and (required or fingerprint is not None))
+                or (mode == "account" and (not required or not has_fingerprint))
+            ):
+                raise PlanIntegrityError(f"Plan chrome sync binding is invalid for {plan_id}")
             if not Path(str(instance["preferences_path"])).is_absolute():
                 raise PlanIntegrityError(f"Plan chrome preferences_path must be absolute for {plan_id}")
             if not str(instance["profile"]).strip():

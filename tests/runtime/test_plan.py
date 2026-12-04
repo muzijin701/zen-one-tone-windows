@@ -10,7 +10,7 @@ def _chrome_instance(tmp_path):
     pref = tmp_path / "Google" / "Chrome" / "User Data" / "Default" / "Preferences"
     pref.parent.mkdir(parents=True, exist_ok=True)
     pref.write_text(json.dumps({"browser": {"theme": {}}}), encoding="utf-8")
-    return pref, {"status": "ok", "preferences_path": str(pref), "profile": "Default", "source": "explicit", "sync_isolation_required": False}
+    return pref, {"status": "ok", "preferences_path": str(pref), "profile": "Default", "source": "explicit", "sync_isolation_required": False, "sync_mode": "local"}
 
 
 def test_old_plan_requires_preview_without_blocking_historical_rollback(tmp_path):
@@ -286,11 +286,20 @@ def test_plan_rejects_missing_or_relative_chrome_target_instance(tmp_path):
         "#22C55E",
         ["chrome"],
         plan_id="plan-chrome-rel-inst-001",
-        target_instances={"chrome": {"status": "ok", "preferences_path": "Default/Preferences", "profile": "Default", "sync_isolation_required": False}},
+        target_instances={"chrome": {"status": "ok", "preferences_path": "Default/Preferences", "profile": "Default", "sync_isolation_required": False, "sync_mode": "local"}},
     )
     save_plan(relative_plan, tmp_path)
     with pytest.raises(PlanIntegrityError, match="absolute"):
         load_plan("plan-chrome-rel-inst-001", tmp_path)
+
+
+def test_chrome_plan_rejects_account_mode_without_fingerprint(tmp_path):
+    _, instance = _chrome_instance(tmp_path)
+    instance.update(sync_mode="account", sync_isolation_required=True)
+    plan = create_plan("#C7EDCC", ["chrome"], target_instances={"chrome": instance})
+    save_plan(plan, tmp_path)
+    with pytest.raises(PlanIntegrityError, match="sync binding"):
+        load_plan(plan.id, tmp_path)
 
 
 def test_old_v12_plan_is_rejected_for_v13_appearance_policy(tmp_path):

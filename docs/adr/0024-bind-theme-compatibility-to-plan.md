@@ -12,6 +12,8 @@ Chrome 158 can persist `sync.data_type_status_for_sync_to_signin.themes = false`
 
 ### Chrome
 
+[ADR 0025](0025-isolate-chrome-theme-sync-for-primary-account.md) revises this decision for signed-in profiles that use account-specific sync.
+
 - Freeze whether Chrome theme sync isolation is required in the Plan during Preview, using the active/configured sync indicators in ADR 0020. Apply checks this before writing. If sync now requires isolation and the Plan did not request it, reject Apply and require a fresh Preview.
 - When the Plan requires isolation, support the existing Apply behavior and make both immediate and standalone Verify enforce the expected isolated state. When the Plan does not require isolation, accept absent legacy preferences with only the signed-in theme flag set to `false`. An active sync indicator appearing later still causes Verify to fail.
 - Clear `browser.theme.saved_local_theme` independently of the isolation decision. Preserve other sync preferences when no isolation is required. Report an unmanaged `account_values` override only when that specific conflict is detected.

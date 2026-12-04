@@ -6,6 +6,9 @@ from .dsh_theme import DSH_COLORS, DSH_INSTALL, DSH_MODE, DSH_SOLID, DSH_VERSION
 
 from .field_mappings import TERMINAL_APPEARANCE_FIELDS, VSCODE_FIELD_DATA, field_mappings_for, terminal_capabilities, vscode_capabilities
 
+CHROME_ACCOUNT_THEME_SYNC = "sync.selected_types_per_account.<primary>.sync.themes"
+
+
 FIELD_INVENTORY: dict[str, tuple[str, ...]] = {
     "windows": (
         "EnableTransparency", "wallpaper", "AccentPalette", "StartTaskbarColorPrevalence", "TitleBarColorPrevalence",
@@ -54,6 +57,7 @@ FIELD_INVENTORY: dict[str, tuple[str, ...]] = {
         "sync.keep_everything_synced",
         "sync.themes",
         "sync.data_type_status_for_sync_to_signin.themes",
+        CHROME_ACCOUNT_THEME_SYNC,
     ),
     "matlab": (
         "matlab.appearance.MATLABTheme",
@@ -174,7 +178,7 @@ _BASELINES = {
     "github-copilot": "GitHub Copilot desktop app v1.5.0 (59 bundled dual-mode presets; ~/.copilot/data.db app_state schema v6)",
     "deepseek-harness": f"DeepSeek Harness Windows Desktop {DSH_VERSION}",
 }
-_INVENTORY_VERSION = "2026-11-29.v7"
+_INVENTORY_VERSION = "2026-12-04.v8"
 
 _REFERENCE_THEMES = {
     "windows": "Windows user-visible color settings",
@@ -359,6 +363,7 @@ def field_inventory_for(target: str) -> tuple[dict[str, str], ...]:
                         "sync.keep_everything_synced",
                         "sync.themes",
                         "sync.data_type_status_for_sync_to_signin.themes",
+                        CHROME_ACCOUNT_THEME_SYNC,
                         "app_state.theme-settings-v2.state.themeName",
                         "app_state.theme-settings-v2.state.mode",
                         "app_state.theme-settings-v2.state.terminalMode",

@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import json
 import os
 import sys
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from ..inventory import inventory_groups, inventory_report
+from ..inventory import CHROME_ACCOUNT_THEME_SYNC, inventory_groups, inventory_report
 from ..palette import parse_hex_color
 from ..plan import Plan
 from ..storage import atomic_write_text
@@ -60,6 +62,10 @@ _SYNC_ISOLATION_KEYS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("sync", "data_type_status_for_sync_to_signin", "themes"), "sync.data_type_status_for_sync_to_signin.themes"),
     *((("sync", key), f"sync.{key}") for key in _STANDARD_SYNC_TYPE_KEYS),
 )
+_ACCOUNT_SYNC_ROOT = ("sync", "selected_types_per_account")
+_ACCOUNT_SYNC_CONTAINER = "sync.selected_types_per_account"
+_ACCOUNT_PREFERENCES_CONTAINER = "primary_account_sync_preferences"
+_SYNC_CHANGED = "Chrome primary account or sync mode changed. Run Preview again."
 _ALL_SNAPSHOTTED_KEYS: tuple[tuple[tuple[str, ...], str], ...] = _MANAGED_KEYS + _SYNC_ISOLATION_KEYS
 _REMOVED_KEYS = frozenset({
     "browser.theme.is_grayscale2",
@@ -173,7 +179,7 @@ def _read_and_validate_preferences(path: Path) -> tuple[bool, bytes, dict[str, A
     return (True, raw_bytes, payload, "ok") if ok_schema else (False, raw_bytes, None, schema_err)
 
 
-def _is_sync_active(payload: Mapping[str, Any]) -> bool:
+def _is_legacy_sync_active(payload: Mapping[str, Any]) -> bool:
     sync = payload.get("sync")
     if not isinstance(sync, Mapping):
         return False
@@ -203,9 +209,14 @@ def _has_unmanaged_account_theme_conflict(payload: Mapping[str, Any]) -> bool:
     return False
 
 
-def _sync_isolation_mismatches(payload: Mapping[str, Any], *, required: bool) -> list[str]:
+def _sync_isolation_mismatches(
+    payload: Mapping[str, Any], *, required: bool, sync_state: _ChromeSyncState
+) -> list[str]:
+    if sync_state.account_theme_path is not None:
+        _, value = _get_nested(payload, sync_state.account_theme_path)
+        return [] if value is False else [CHROME_ACCOUNT_THEME_SYNC]
     if not required:
-        return ["theme sync enabled after Preview"] if _is_sync_active(payload) else []
+        return ["theme sync enabled after Preview"] if _is_legacy_sync_active(payload) else []
     sync = payload.get("sync")
     if not isinstance(sync, Mapping):
         sync = {}
@@ -220,9 +231,9 @@ def _sync_isolation_mismatches(payload: Mapping[str, Any], *, required: bool) ->
     return mismatches
 
 
-def _has_chrome_sync_caveat(payload: Mapping[str, Any], *, required: bool) -> bool:
+def _has_chrome_sync_caveat(payload: Mapping[str, Any], *, required: bool, sync_state: _ChromeSyncState) -> bool:
     saved_exists, _ = _get_nested(payload, ("browser", "theme", "saved_local_theme"))
-    return bool(saved_exists or _sync_isolation_mismatches(payload, required=required) or _has_unmanaged_account_theme_conflict(payload))
+    return bool(saved_exists or _sync_isolation_mismatches(payload, required=required, sync_state=sync_state) or _has_unmanaged_account_theme_conflict(payload))
 
 
 def _get_nested(payload: Mapping[str, Any], parts: tuple[str, ...]) -> tuple[bool, Any]:
@@ -255,6 +266,107 @@ def _pop_nested(payload: dict[str, Any], parts: tuple[str, ...]) -> None:
         current = current.get(part)
     if isinstance(current, dict):
         current.pop(parts[-1], None)
+
+
+@dataclass(frozen=True)
+class _ChromeSyncState:
+    mode: str
+    isolation_required: bool
+    fingerprint: str | None = None
+    account_theme_path: tuple[str, ...] | None = None
+
+    def binding(self) -> dict[str, Any]:
+        return {"sync_mode": self.mode, "account_fingerprint": self.fingerprint}
+
+    def matches(self, expected: Mapping[str, Any]) -> bool:
+        return all(expected.get(key) == value for key, value in self.binding().items())
+
+
+def _read_secure_preferences(preferences_path: Path) -> Mapping[str, Any]:
+    path = preferences_path.with_name("Secure Preferences")
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        raise ValueError("Chrome Secure Preferences could not be inspected") from None
+    ok, resolved, _ = verify_unredirected_path(path, "Chrome Secure Preferences", require_file=True)
+    if not ok or resolved is None:
+        raise ValueError("Chrome Secure Preferences is not a regular, unredirected file")
+    try:
+        document = json.loads(resolved.read_bytes())
+    except (OSError, ValueError):
+        raise ValueError("Chrome Secure Preferences could not be read") from None
+    if not isinstance(document, dict):
+        raise ValueError("Chrome Secure Preferences must be a JSON object")
+    return document
+
+
+def _read_identity_preference(
+    preferences: Mapping[str, Any], secure: Mapping[str, Any], key: str, value_type: type, default: Any
+) -> Any:
+    path = ("google", "services", key)
+    regular = _get_nested(preferences, path)
+    protected = _get_nested(secure, path)
+    for present, value in (regular, protected):
+        if present and type(value) is not value_type:
+            raise ValueError("Chrome primary account preference has an invalid type")
+    if regular[0] and protected[0] and regular[1] != protected[1]:
+        raise ValueError("Chrome primary account preferences conflict")
+    if protected[0]:
+        return protected[1]
+    return regular[1] if regular[0] else default
+
+
+def _chrome_sync_state(preferences_path: Path, payload: Mapping[str, Any]) -> _ChromeSyncState:
+    secure = _read_secure_preferences(preferences_path)
+    primary = _read_identity_preference(payload, secure, "account_id", str, "")
+    consented = _read_identity_preference(payload, secure, "consented_to_sync", bool, False)
+    sync = payload.get("sync") or {}
+    transport_gaia = sync.get("gaia_id")
+    legacy_active = _is_legacy_sync_active(payload)
+
+    if not primary:
+        if transport_gaia or consented:
+            raise ValueError("Chrome has sync identity data but its primary account could not be confirmed")
+        legacy = legacy_active or "keep_everything_synced" in sync or "themes" in sync
+        return _ChromeSyncState("legacy" if legacy else "local", legacy_active)
+
+    records = payload.get("account_info")
+    matches = [
+        row.get("gaia") for row in records if isinstance(row, dict) and row.get("account_id") == primary
+    ] if isinstance(records, list) else []
+    if len(matches) != 1 or not isinstance(matches[0], str) or not matches[0].strip():
+        raise ValueError("Chrome primary account does not match one account record")
+    gaia = matches[0]
+    if transport_gaia and transport_gaia != gaia:
+        raise ValueError("Chrome primary account and sync identity do not match")
+
+    gaia_bytes = gaia.encode("utf-8")
+    fingerprint = hashlib.sha256(b"one-tone-chrome-primary:" + gaia_bytes).hexdigest()
+    if consented:
+        return _ChromeSyncState("legacy", True, fingerprint)
+
+    account_key = base64.b64encode(hashlib.sha256(gaia_bytes).digest()).decode("ascii")
+    account_path = (*_ACCOUNT_SYNC_ROOT, account_key)
+    theme_path = (*account_path, "sync.themes")
+    for parts in (_ACCOUNT_SYNC_ROOT, account_path):
+        exists, node = _get_nested(payload, parts)
+        if exists and not isinstance(node, dict):
+            raise ValueError("Chrome account sync preferences must be JSON objects")
+    exists, enabled = _get_nested(payload, theme_path)
+    if exists and type(enabled) is not bool:
+        raise ValueError("Chrome account theme sync preference must be a boolean")
+    return _ChromeSyncState("account", True, fingerprint, theme_path)
+
+
+def _check_sync_binding(
+    path: Path, payload: Mapping[str, Any], expected: Mapping[str, Any]
+) -> _ChromeSyncState:
+    state = _chrome_sync_state(path, payload)
+    if not state.matches(expected):
+        raise ValueError(_SYNC_CHANGED)
+    return state
 
 
 def _read_local_state_last_used(user_data_dir: Path) -> str | None:
@@ -296,12 +408,17 @@ def discover_chrome_instance(
     ok, _, payload, reason = _read_and_validate_preferences(candidate)
     if not ok or payload is None:
         return {"status": "skipped", "reason": reason}
+    try:
+        sync_state = _chrome_sync_state(candidate, payload)
+    except ValueError as error:
+        return {"status": "skipped", "reason": str(error)}
     return {
         "status": "ok",
         "preferences_path": str(candidate),
         "profile": profile_name,
         "source": source,
-        "sync_isolation_required": _is_sync_active(payload),
+        "sync_isolation_required": sync_state.isolation_required,
+        **sync_state.binding(),
     }
 
 
@@ -411,7 +528,9 @@ class ChromeAdapter:
         suffix = f" ({detail})" if detail else ""
         return True, f"Chrome is running or process status could not be verified{suffix}; close Chrome completely and retry", False
 
-    def _pre_replace_guard(self, frozen_path: Path, expected_raw_bytes: bytes) -> Callable[[], None]:
+    def _pre_replace_guard(
+        self, frozen_path: Path, expected_raw_bytes: bytes, sync_binding: Mapping[str, Any] | None
+    ) -> Callable[[], None]:
         def _check() -> None:
             blocked, reason = self._is_process_blocked()
             if blocked:
@@ -425,18 +544,33 @@ class ChromeAdapter:
                 raise _WriteTargetRedirectedError(f"Chrome Preferences unavailable before replace: {error}") from error
             if current_bytes != expected_raw_bytes:
                 raise _WriteTargetRedirectedError(f"Chrome Preferences changed concurrently before atomic replace: {frozen_path}")
+            if sync_binding is not None:
+                try:
+                    _check_sync_binding(frozen_path, json.loads(current_bytes), sync_binding)
+                except ValueError as error:
+                    raise _WriteTargetRedirectedError(str(error)) from None
 
         return _check
 
     def _metadata(self, plan: Plan | None = None, status: str = "supported", *, target_instance: dict[str, Any] | None = None, sync_caveat: bool = False) -> dict[str, Any]:
         statuses = {name: status if cap == "supported" else cap for name, cap in field_capabilities(self.target).items()}
         values = _generated_values(plan) if plan is not None else {}
+        instance = target_instance if target_instance is not None else self.target_instance()
+        if instance.get("status") == "ok":
+            if instance.get("sync_mode") != "account":
+                statuses[CHROME_ACCOUNT_THEME_SYNC] = "not-applicable"
+            elif plan is not None:
+                values[CHROME_ACCOUNT_THEME_SYNC] = False
+            if instance.get("sync_mode") != "legacy" or not instance.get("sync_isolation_required"):
+                for _, field in _SYNC_ISOLATION_KEYS:
+                    if field in statuses:
+                        statuses[field] = "not-applicable"
         return {
             "field_capabilities": statuses,
             "generated_values": values,
             "field_inventory": inventory_report(self.target, statuses, values),
             "field_groups": inventory_groups(self.target, statuses, values),
-            "target_instance": dict(target_instance) if target_instance is not None else self.target_instance(),
+            "target_instance": dict(instance),
             "sync_caveat": sync_caveat,
             "rendering_verification": "untested",
         }
@@ -453,11 +587,17 @@ class ChromeAdapter:
         ok, path, _, payload, instance, reason = self._load_checked()
         if not ok or path is None or payload is None:
             return self._skip(reason)
-        required = _is_sync_active(payload)
-        sync_caveat = _has_chrome_sync_caveat(payload, required=required)
+        try:
+            sync_state = _check_sync_binding(path, payload, instance)
+        except ValueError as error:
+            return self._skip(str(error), instance=instance)
+        required = sync_state.isolation_required
+        sync_caveat = _has_chrome_sync_caveat(payload, required=required, sync_state=sync_state)
         msg = f"verified Google Chrome ({instance.get('profile', path.parent.name)}) Preferences ({path}); Material 3 kTonalSpot follows system Light/Dark; rendering untested"
         if _has_unmanaged_account_theme_conflict(payload):
             msg += "; unmanaged Chrome account_values theme override detected (reset to default theme once in Customize Chrome if cloud sync still overrides changes)"
+        elif sync_state.account_theme_path is not None:
+            msg += "; Apply will ensure theme sync is off for the primary Chrome account"
         elif required:
             msg += "; active Chrome theme sync detected (Apply will isolate theme sync and clear browser.theme.saved_local_theme while preserving other sync data types)"
         elif sync_caveat:
@@ -468,7 +608,11 @@ class ChromeAdapter:
         ok, path, raw_bytes, payload, instance, reason = self._load_checked()
         if not ok or path is None or payload is None:
             return self._skip(reason)
-        if instance.get("sync_isolation_required") is False and _is_sync_active(payload):
+        try:
+            sync_state = _check_sync_binding(path, payload, instance)
+        except ValueError as error:
+            return self._fail(str(error), aborted_before_write=True)
+        if instance.get("sync_isolation_required") is False and sync_state.isolation_required:
             return self._fail("Chrome theme sync was enabled after Preview. Run Preview again.", aborted_before_write=True)
         blocked, block_reason, was_closed = self._ensure_process_stopped()
         if blocked:
@@ -477,6 +621,12 @@ class ChromeAdapter:
             ok, path, raw_bytes, payload, instance, reason = self._load_checked()
             if not ok or path is None or payload is None:
                 return self._skip(reason)
+            try:
+                sync_state = _check_sync_binding(path, payload, instance)
+            except ValueError as error:
+                return self._fail(str(error), aborted_before_write=True)
+            if instance.get("sync_isolation_required") is False and sync_state.isolation_required:
+                return self._fail("Chrome theme sync was enabled after Preview. Run Preview again.", aborted_before_write=True)
         try:
             backup_dir.mkdir(parents=True, exist_ok=True)
             (backup_dir / "chrome-preferences.json").write_bytes(raw_bytes)
@@ -492,14 +642,26 @@ class ChromeAdapter:
             }
             entries = {
                 dotted: ({"existed": True, "value": copy.deepcopy(val)} if existed else {"existed": False})
-                for parts, dotted in _ALL_SNAPSHOTTED_KEYS
+                for parts, dotted in (
+                    _ALL_SNAPSHOTTED_KEYS
+                    if sync_state.mode == "legacy" and instance.get("sync_isolation_required")
+                    else _MANAGED_KEYS
+                )
                 for existed, val in (_get_nested(payload, parts),)
             }
+            account_path = sync_state.account_theme_path
+            if account_path is not None:
+                existed, value = _get_nested(payload, account_path)
+                if value is not False:
+                    entries[CHROME_ACCOUNT_THEME_SYNC] = {"existed": True, "value": value} if existed else {"existed": False}
+                containers[_ACCOUNT_SYNC_CONTAINER] = _get_nested(payload, _ACCOUNT_SYNC_ROOT)[0]
+                containers[_ACCOUNT_PREFERENCES_CONTAINER] = _get_nested(payload, account_path[:-1])[0]
             state_payload = {
                 "schema": CHROME_PREFERENCES_SCHEMA_V1,
                 "preferences_path": str(path),
                 "profile": str(instance.get("profile") or path.parent.name),
                 "snapshot_sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                "chrome_sync_binding": sync_state.binding(),
                 "containers": containers,
                 "entries": entries,
             }
@@ -534,10 +696,14 @@ class ChromeAdapter:
         if not ok or path is None or payload is None:
             return self._fail(f"Chrome apply aborted before write (Preferences changed or invalid since snapshot): {reason}", aborted_before_write=True) if expected_snapshot is not None else self._skip(reason)
 
-        required = plan.target_instances.get(self.target, instance).get("sync_isolation_required") is True
-        sync_changed = "Chrome theme sync was enabled after Preview. Run Preview again."
-        if not required and _is_sync_active(payload):
-            return self._fail(sync_changed, aborted_before_write=True)
+        expected_sync = plan.target_instances.get(self.target, instance)
+        required = expected_sync.get("sync_isolation_required") is True
+        try:
+            sync_state = _check_sync_binding(path, payload, expected_sync)
+        except ValueError as error:
+            return self._fail(str(error), aborted_before_write=True)
+        if not required and sync_state.isolation_required:
+            return self._fail("Chrome theme sync was enabled after Preview. Run Preview again.", aborted_before_write=True)
 
         blocked, block_reason, was_closed = self._ensure_process_stopped()
         if blocked:
@@ -546,8 +712,12 @@ class ChromeAdapter:
             ok, path, raw_bytes, payload, instance, reason = self._load_checked()
             if not ok or path is None or payload is None:
                 return self._fail(f"Chrome apply aborted before write (Preferences changed or invalid after closing Chrome): {reason}", aborted_before_write=True) if expected_snapshot is not None else self._skip(reason)
-        if not required and _is_sync_active(payload):
-            return self._fail(sync_changed, aborted_before_write=True)
+            try:
+                sync_state = _check_sync_binding(path, payload, expected_sync)
+            except ValueError as error:
+                return self._fail(str(error), aborted_before_write=True)
+            if not required and sync_state.isolation_required:
+                return self._fail("Chrome theme sync was enabled after Preview. Run Preview again.", aborted_before_write=True)
         if expected_snapshot is not None and (_norm_path(path), hashlib.sha256(raw_bytes).hexdigest()) != expected_snapshot:
             return self._fail(f"Chrome Preferences changed since snapshot: {path}", aborted_before_write=True)
 
@@ -558,12 +728,14 @@ class ChromeAdapter:
             for parts, dotted in _MANAGED_KEYS:
                 _pop_nested(updated, parts) if dotted in _REMOVED_KEYS else _set_nested(updated, parts, values[dotted])
 
-            if required:
+            if sync_state.account_theme_path is not None:
+                _set_nested(updated, sync_state.account_theme_path, False)
+            elif required:
                 sync_section = updated.get("sync")
                 if not isinstance(sync_section, dict):
                     sync_section = {}
                     updated["sync"] = sync_section
-                if _is_sync_active(updated) and sync_section.get("keep_everything_synced") is not False:
+                if _is_legacy_sync_active(updated) and sync_section.get("keep_everything_synced") is not False:
                     for key in _STANDARD_SYNC_TYPE_KEYS:
                         if key not in sync_section:
                             sync_section[key] = True
@@ -573,11 +745,13 @@ class ChromeAdapter:
                 if isinstance(dts, dict) and "themes" in dts:
                     dts["themes"] = False
 
-            _atomic_write_preferences(path, updated, pre_replace_check=self._pre_replace_guard(path, raw_bytes))
+            _atomic_write_preferences(path, updated, pre_replace_check=self._pre_replace_guard(path, raw_bytes, sync_state.binding()))
             replaced = True
-            sync_caveat = _has_chrome_sync_caveat(updated, required=required)
+            sync_caveat = _has_chrome_sync_caveat(updated, required=required, sync_state=sync_state)
             msg = f"Google Chrome ({instance.get('profile', path.parent.name)}) native Material 3 kTonalSpot theme applied (follows system Light/Dark)"
-            if required:
+            if sync_state.account_theme_path is not None:
+                msg += "; primary Chrome account theme sync is off"
+            elif required:
                 msg += "; Chrome theme sync isolated (other sync data types preserved)"
             if _has_unmanaged_account_theme_conflict(updated):
                 msg += "; unmanaged Chrome account_values theme override detected (reset to default Chrome theme once in Customize Chrome if cloud sync still overrides changes)"
@@ -609,11 +783,16 @@ class ChromeAdapter:
                 else (actual != expected[dotted])
             ):
                 mismatches.append(dotted)
-        required = plan.target_instances.get(self.target, instance).get("sync_isolation_required") is True
-        mismatches.extend(_sync_isolation_mismatches(payload, required=required))
+        expected_sync = plan.target_instances.get(self.target, instance)
+        required = expected_sync.get("sync_isolation_required") is True
+        try:
+            sync_state = _check_sync_binding(path, payload, expected_sync)
+        except ValueError as error:
+            return self._fail(f"Chrome verify failed: {error}")
+        mismatches.extend(_sync_isolation_mismatches(payload, required=required, sync_state=sync_state))
 
         verified = not mismatches
-        sync_caveat = _has_chrome_sync_caveat(payload, required=required)
+        sync_caveat = _has_chrome_sync_caveat(payload, required=required, sync_state=sync_state)
         profile = instance.get("profile", path.parent.name)
         msg = f"Google Chrome ({profile}) native Preferences verified; rendering untested" if verified else f"Google Chrome Preferences mismatch ({', '.join(mismatches[:5])}); rendering untested"
         if verified and sync_caveat:
@@ -630,6 +809,16 @@ class ChromeAdapter:
             return None, None, f"Chrome backup state unreadable: {error}"
         if not isinstance(state, dict) or state.get("schema") != CHROME_PREFERENCES_SCHEMA_V1 or not isinstance(state.get("containers"), dict) or not isinstance(state.get("entries"), dict):
             return None, None, "Chrome backup state is invalid"
+        if "chrome_sync_binding" in state and not isinstance(state["chrome_sync_binding"], dict):
+            return None, None, "Chrome backup sync binding is invalid"
+        account_entry = state["entries"].get(CHROME_ACCOUNT_THEME_SYNC)
+        if CHROME_ACCOUNT_THEME_SYNC in state["entries"] and (
+            not isinstance(account_entry, dict)
+            or type(account_entry.get("existed")) is not bool
+            or (account_entry["existed"] and type(account_entry.get("value")) is not bool)
+            or (state.get("chrome_sync_binding") or {}).get("sync_mode") != "account"
+        ):
+            return None, None, "Chrome backup primary account theme setting is invalid"
         raw_snap = state.get("preferences_path")
         if not isinstance(raw_snap, str) or not raw_snap or not Path(raw_snap).is_absolute():
             return None, None, f"Chrome snapshot preferences_path must be absolute: {raw_snap!r}"
@@ -658,42 +847,64 @@ class ChromeAdapter:
         return state, frozen_path, ""
 
     def rollback(self, backup_dir: Path, metadata: Mapping[str, Any] | None = None) -> AdapterResult:
-        blocked, block_reason, _ = self._ensure_process_stopped()
-        if blocked:
-            return self._fail(block_reason)
         state, frozen_path, state_err = self._load_rollback_state(backup_dir, metadata)
         if state is None or frozen_path is None:
             return self._fail(state_err)
+        sync_binding = state.get("chrome_sync_binding")
         ok_load, raw_bytes, current_payload, load_err = _read_and_validate_preferences(frozen_path)
         if not ok_load or current_payload is None:
             return self._fail(f"Chrome rollback aborted (Preferences invalid): {load_err}")
+        if sync_binding is not None:
+            try:
+                _check_sync_binding(frozen_path, current_payload, sync_binding)
+            except ValueError as error:
+                return self._fail(f"Chrome rollback aborted: {error}")
+
+        blocked, block_reason, was_closed = self._ensure_process_stopped()
+        if blocked:
+            return self._fail(block_reason)
+        if was_closed:
+            ok_load, raw_bytes, current_payload, load_err = _read_and_validate_preferences(frozen_path)
+            if not ok_load or current_payload is None:
+                return self._fail(f"Chrome rollback aborted (Preferences invalid after shutdown): {load_err}")
 
         entries_state, containers_state, replaced = state["entries"], state["containers"], False
         try:
+            snapshotted_keys = _ALL_SNAPSHOTTED_KEYS
+            cleanup_order = _CONTAINER_CLEANUP_ORDER
+            if sync_binding is not None:
+                sync_state = _check_sync_binding(frozen_path, current_payload, sync_binding)
+                if sync_state.account_theme_path is not None:
+                    snapshotted_keys += ((sync_state.account_theme_path, CHROME_ACCOUNT_THEME_SYNC),)
+                    cleanup_order = (
+                        (_ACCOUNT_PREFERENCES_CONTAINER, sync_state.account_theme_path[:-1]),
+                        (_ACCOUNT_SYNC_CONTAINER, _ACCOUNT_SYNC_ROOT),
+                        *cleanup_order,
+                    )
             restored_payload = copy.deepcopy(current_payload)
-            for parts, dotted in _ALL_SNAPSHOTTED_KEYS:
+            for parts, dotted in snapshotted_keys:
                 if dotted not in entries_state:
                     continue
                 key_state = entries_state[dotted]
                 _set_nested(restored_payload, parts, copy.deepcopy(key_state["value"])) if key_state.get("existed") else _pop_nested(restored_payload, parts)
-            for container_key, parts in _CONTAINER_CLEANUP_ORDER:
+            for container_key, parts in cleanup_order:
                 if containers_state.get(container_key) is False:
                     existed, val = _get_nested(restored_payload, parts)
                     if existed and isinstance(val, dict) and not val:
                         _pop_nested(restored_payload, parts)
 
-            _atomic_write_preferences(frozen_path, restored_payload, pre_replace_check=self._pre_replace_guard(frozen_path, raw_bytes))
+            _atomic_write_preferences(frozen_path, restored_payload, pre_replace_check=self._pre_replace_guard(frozen_path, raw_bytes, sync_binding))
             replaced = True
             ok_verify, _, verify_payload, _ = _read_and_validate_preferences(frozen_path)
             restored = ok_verify and verify_payload is not None and all(
                 (existed and actual == entries_state[dotted]["value"] and type(actual) is type(entries_state[dotted]["value"]))
                 if entries_state[dotted].get("existed") else (not existed)
-                for parts, dotted in _ALL_SNAPSHOTTED_KEYS
+                for parts, dotted in snapshotted_keys
                 if dotted in entries_state
                 for existed, actual in (_get_nested(verify_payload, parts),)
             )
             return AdapterResult(self.target, "ok" if restored else "failed", True, restored, "Chrome managed Preferences restored (field-level)" if restored else "Chrome field-level restore verification failed", version=CHROME_PREFERENCES_SCHEMA_V1)
         except (_LiveProcessBlockedError, _WriteTargetRedirectedError) as error:
             return self._fail(str(error))
-        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        except (OSError, ValueError) as error:
             return self._fail(f"Chrome rollback failed after write: {error}" if replaced else f"Chrome rollback failed: {error}", changed=replaced)

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import ctypes
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -650,3 +652,110 @@ def test_chrome_plan_freezes_sync_isolation_and_accepts_disabled_signin_state(tm
     del raw["sync"]["themes"], raw["sync"]["keep_everything_synced"]
     _write_preferences(pref, raw)
     assert not active_adapter.verify(active_plan).verified
+
+
+def _account_sync_key(gaia):
+    return base64.b64encode(hashlib.sha256(gaia.encode()).digest()).decode()
+
+
+def _set_primary_account(pref_path, value):
+    return _write_preferences(
+        pref_path.with_name("Secure Preferences"),
+        {"google": {"services": {"account_id": value}}, "protection": {"untouched": True}},
+    )
+
+
+@pytest.mark.parametrize("original_theme", [None, True, False])
+def test_chrome_isolates_only_the_primary_account_and_rolls_back(tmp_path, original_theme):
+    primary_key = _account_sync_key("primary-gaia")
+    other_key = _account_sync_key("other-gaia")
+    account_prefs = {"sync.bookmarks": True, "sync.passwords": False}
+    if original_theme is not None:
+        account_prefs["sync.themes"] = original_theme
+    sync = {
+        "gaia_id": "primary-gaia",
+        "data_type_status_for_sync_to_signin": {"themes": False},
+        "selected_types_per_account": {
+            other_key: {"sync.themes": True},
+            primary_key: account_prefs,
+        },
+    }
+    pref = _write_preferences(tmp_path / "Default" / "Preferences", {
+        "browser": {"theme": {"saved_local_theme": "old"}},
+        "account_info": [
+            {"account_id": "other-account", "gaia": "other-gaia"},
+            {"account_id": "primary-account", "gaia": "primary-gaia"},
+        ],
+        "sync": sync,
+    })
+    secure = _set_primary_account(pref, "primary-account")
+    secure_bytes = secure.read_bytes()
+    preview = ChromeAdapter(preferences_path=pref, process_probe=_stopped_probe)
+    instance = preview.target_instance()
+    assert instance["sync_mode"] == "account"
+    assert primary_key not in json.dumps(instance)
+    assert "primary-gaia" not in json.dumps(instance)
+    adapter = ChromeAdapter(target_instance=instance, process_probe=_stopped_probe)
+    plan = create_plan("#C7EDCC", ["chrome"], target_instances={"chrome": instance})
+    store = TransactionStore(tmp_path / "transactions")
+    record = apply_plan(plan, {"chrome": adapter}, store, confirm=True)
+    assert record.status == TransactionStatus.APPLIED
+
+    payload = json.loads(pref.read_bytes())
+    account = payload["sync"]["selected_types_per_account"][primary_key]
+    assert account == {**account_prefs, "sync.themes": False}
+    assert payload["sync"]["selected_types_per_account"][other_key]["sync.themes"] is True
+    assert "themes" not in payload["sync"]
+    assert "keep_everything_synced" not in payload["sync"]
+    assert secure.read_bytes() == secure_bytes
+    assert "saved_local_theme" not in payload["browser"]["theme"]
+    assert adapter.verify(plan).verified
+
+    account.update({"sync.themes": True, "sync.passwords": True})
+    _write_preferences(pref, payload)
+    assert not adapter.verify(plan).verified
+    assert store.rollback(record.id, {"chrome": adapter}).status == TransactionStatus.ROLLED_BACK
+    after = json.loads(pref.read_bytes())
+    expected = {**account_prefs, "sync.passwords": True}
+    if original_theme is False:
+        expected["sync.themes"] = True
+    assert after["sync"]["selected_types_per_account"][primary_key] == expected
+    assert after["sync"]["selected_types_per_account"][other_key]["sync.themes"] is True
+    assert secure.read_bytes() == secure_bytes
+
+
+def test_chrome_rejects_account_change_even_when_preferences_did_not_change(tmp_path):
+    pref = _write_preferences(tmp_path / "Default" / "Preferences", {
+        "account_info": [
+            {"account_id": "one", "gaia": "gaia-one"},
+            {"account_id": "two", "gaia": "gaia-two"},
+        ],
+    })
+    _set_primary_account(pref, "one")
+    preview = ChromeAdapter(preferences_path=pref, process_probe=_stopped_probe)
+    instance = preview.target_instance()
+    plan = create_plan("#C7EDCC", ["chrome"], target_instances={"chrome": instance})
+    adapter = ChromeAdapter(target_instance=instance, process_probe=_stopped_probe)
+    backup = tmp_path / "backup"
+    assert adapter.snapshot(backup).status == "ok"
+    assert adapter.apply_with_backup(plan, backup).status == "ok"
+    applied = pref.read_bytes()
+    _set_primary_account(pref, "two")
+    assert "Preview" in adapter.apply(plan).message
+    assert not adapter.verify(plan).verified
+    assert adapter.rollback(backup).status == "failed"
+    assert pref.read_bytes() == applied
+    _set_primary_account(pref, "one")
+    assert adapter.rollback(backup).verified
+    assert "sync" not in json.loads(pref.read_bytes())
+
+
+def test_chrome_skips_unresolved_primary_account_but_allows_signed_out_profile(tmp_path):
+    path = _write_preferences(tmp_path / "Default" / "Preferences", {
+        "account_info": [{"account_id": "website-only", "gaia": "website-gaia"}],
+    })
+    instance = ChromeAdapter(preferences_path=path, process_probe=_stopped_probe).target_instance()
+    assert instance["sync_mode"] == "local"
+    _set_primary_account(path, "missing")
+    adapter = ChromeAdapter(preferences_path=path, process_probe=_stopped_probe)
+    assert adapter.detect().status == "skipped"

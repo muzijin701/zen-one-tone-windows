@@ -245,7 +245,9 @@ Windows 版 Google Chrome 桌面浏览器（Target 标识符 `chrome`，实测�
 _Avoid_: MV3 静态双插件、静默安装扩展、修改 Sync 数据库或 `account_values`、按相似应用猜测 Edge/Brave 兼容性
 
 **Chrome theme sync isolation**
-仅针对已启用或已配置 Chrome Sync 的 Google Chrome 活跃 Profile，在不修改 `Secure Preferences`、`Sync Data/LevelDB` 与 `account_values`、也不开启“由组织管理”企业策略的前提下，将 `sync.keep_everything_synced` 设为 `false`（若此前开启全量同步则把未显式关闭的其他标准同步数据类型保留为 `true`）、关闭 `sync.themes`（以及存在的 `sync.data_type_status_for_sync_to_signin.themes`）并移除 `browser.theme.saved_local_theme`。清理 `browser.theme.saved_local_theme` 也适用于无需隔离的 Profile。该隔离使 Chrome 保留书签/密码/扩展等其余同步项的同时不再在启动时用云端旧主题或 `StopSyncing()` 保存的默认主题覆写离线 `Preferences` 改色。未启用 Sync 的纯本地 Profile 保持不创建 `sync` 节点，`Verify` 严格校验隔离状态，`Rollback` 按字段级精确还原。
+将 Chrome 的当前主题保留在本机个人资料，同时关闭会把账号主题同步回本机的对应开关。新版 Chrome 中，开关属于当前个人资料的主登录账号。旧版全量同步使用个人资料级同步设置。 [账号级设计](docs/adr/0025-isolate-chrome-theme-sync-for-primary-account.md)
+
+工具在普通 `Preferences` 中关闭主账号的主题同步。旧版全量同步沿用原有隔离规则。`Secure Preferences` 仅用于读取主账号身份。清理 `browser.theme.saved_local_theme` 也适用于无需隔离的 Profile。该隔离使 Chrome 保留书签/密码/扩展等其余同步项的同时不再在启动时用云端旧主题或 `StopSyncing()` 保存的默认主题覆写离线 `Preferences` 改色。未启用 Sync 的纯本地 Profile 保持不创建 `sync` 节点，`Verify` 严格校验隔离状态，`Rollback` 按字段级精确还原。
 _Avoid_: 保留 `saved_local_theme` 只关 `sync.themes`、仅离线重置默认主题并保持 `sync.themes = true`、在纯本地 Profile 凭空写入 `sync`、改动 `Secure Preferences`/`account_values`/企业策略
 
 **Standard editor configuration priority**
