@@ -28,7 +28,7 @@ _Avoid_: 把 Accent 直接当作所有背景
 
 **Mode-independent tonal surface**
 
-由 Seed Color 直接派生、与系统浅/深应用模式无关的低饱和中深调表面角色，用于 Windows 壁纸、桌面底色、非活动标题栏和 Antigravity Hub 底色等原生只支持单一色值的表面；它保留主题色相并保证桌面白色图标文字的可读性，同时通过同色系明度错位使非活动标题栏与壁纸和活动标题栏各自保持清晰边界。
+由 Seed Color 直接派生、与系统浅/深应用模式无关的低饱和中深调表面角色，用于 Windows 壁纸、桌面底色、非活动标题栏和 Antigravity Hub 启动兜底色。它保留主题色相并保证桌面白色图标文字的可读性，同时通过同色系明度错位使非活动标题栏与壁纸和活动标题栏各自保持清晰边界。
 
 _Avoid_: 直接铺满未降饱和的原始 Seed Color、在无后台监听时绑定当前应用模式导致切模式后校验失配
 
@@ -217,8 +217,12 @@ _Avoid_: `dsh web`、TUI、第三方桌面壳
 _Avoid_: One-Tone Marketplace 的 **Plugin**、每次同步手动选用的主题
 
 **Antigravity desktop app**
-Google Antigravity 2.0 桌面客户端（Target 标识符 `antigravity`），通过 `~/.gemini/config/config.json` 的 `userSettings.themeMode`、`customThemeSeedsLight`、`customThemeSeedsDark` 以及 `%APPDATA%\Antigravity\app_storage.json` 的 `hubSurfaceBackgroundColor` 管理浅色/深色自定义主题种子与模式无关的 Hub 表面背景色。
+Google Antigravity 2.0 桌面客户端（Target 标识符 `antigravity`），支持跟随系统切换浅色和深色自定义主题，页面加载后会将实际背景色写入 **Hub background cache**。
 _Avoid_: Antigravity IDE、浏览器插件
+
+**Hub background cache**
+
+Antigravity 桌面端在 Hub 页面加载前使用的单个背景色。它最初可由 One-Tone 写入启动兜底色，应用渲染页面后会更新为当前主题的背景色。
 
 **Antigravity IDE**
 基于 VS Code Workbench 的 Antigravity IDE 桌面编辑器（Target 标识符 `antigravity-ide`），与 VS Code、TRAE 共享同一套 VS Code 家族扩展主题与 `settings.json` 受管机制。

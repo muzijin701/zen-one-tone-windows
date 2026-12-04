@@ -6,6 +6,7 @@ from one_tone.adapters.antigravity import (
 )
 from one_tone.palette import mode_independent_surface
 from one_tone.plan import create_plan
+from one_tone.transaction import TransactionStatus, TransactionStore, apply_plan
 
 
 def test_antigravity_adapter_applies_verifies_and_restores_preserving_fields(tmp_path):
@@ -67,7 +68,21 @@ def test_antigravity_adapter_applies_verifies_and_restores_preserving_fields(tmp
     config_path.write_text(json.dumps(post_cfg), encoding="utf-8")
     post_st = json.loads(storage_path.read_text(encoding="utf-8"))
     post_st["postStorage"] = 123
+    for mode in ("light", "dark"):
+        post_st["hubSurfaceBackgroundColor"] = plan.palette_for(mode)["surface"]
+        storage_path.write_text(json.dumps(post_st), encoding="utf-8")
+        assert adapter.verify(plan).status == "ok"
+        assert json.loads(storage_path.read_text(encoding="utf-8")) == post_st
+
+    post_st["hubSurfaceBackgroundColor"] = "#000000"
     storage_path.write_text(json.dumps(post_st), encoding="utf-8")
+    assert adapter.verify(plan).status == "failed"
+
+    post_st["hubSurfaceBackgroundColor"] = plan.palette_for("dark")["surface"]
+    storage_path.write_text(json.dumps(post_st), encoding="utf-8")
+    post_cfg["userSettings"]["customThemeSeedsLight"]["primary"] = "#000000"
+    config_path.write_text(json.dumps(post_cfg), encoding="utf-8")
+    assert adapter.verify(plan).status == "failed"
 
     assert adapter.rollback(tmp_path / "backup").verified is True
     expected_cfg = json.loads(original_config.decode("utf-8"))
@@ -83,7 +98,7 @@ def test_antigravity_adapter_skips_when_both_files_missing(tmp_path):
     assert adapter.detect().status == "skipped"
 
 
-def test_antigravity_hub_surface_is_mode_independent(tmp_path):
+def test_antigravity_hub_startup_fallback_is_mode_independent(tmp_path):
     config_path = tmp_path / "config.json"
     storage_path = tmp_path / "app_storage.json"
     config_path.write_text(json.dumps({"userSettings": {}}), encoding="utf-8")
@@ -109,6 +124,35 @@ def test_antigravity_hub_surface_is_mode_independent(tmp_path):
         assert adapter.verify(plan).verified is True
 
     assert outputs["light"] == outputs["dark"] == expected_hub
+
+
+def test_antigravity_runtime_hub_update_before_verify_keeps_apply(tmp_path):
+    class AntigravityWithHubRefresh(AntigravityAdapter):
+        def apply(self, plan):
+            result = super().apply(plan)
+            storage = json.loads(self.storage_path.read_text(encoding="utf-8"))
+            storage["hubSurfaceBackgroundColor"] = plan.palette_for("light")["surface"]
+            self.storage_path.write_text(json.dumps(storage), encoding="utf-8")
+            return result
+
+    config_path = tmp_path / "config.json"
+    storage_path = tmp_path / "app_storage.json"
+    config_path.write_text('{"userSettings": {}}', encoding="utf-8")
+    storage_path.write_text('{"hubSurfaceBackgroundColor": "#000000"}', encoding="utf-8")
+    adapter = AntigravityWithHubRefresh(config_path=config_path, storage_path=storage_path)
+    plan = create_plan("#4A7C59", ["antigravity"])
+
+    record = apply_plan(
+        plan, {"antigravity": adapter}, TransactionStore(tmp_path / "transactions"), confirm=True
+    )
+
+    assert record.status == TransactionStatus.APPLIED
+    assert [(result["operation"], result["status"]) for result in record.results["antigravity"]] == [
+        ("detect", "ok"),
+        ("snapshot", "ok"),
+        ("apply", "ok"),
+        ("verify", "ok"),
+    ]
 
 
 def test_antigravity_rollback_validates_both_files_before_writing(tmp_path):

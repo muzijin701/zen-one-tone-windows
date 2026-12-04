@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-24; revises [ADR 0014](0014-windows-desktop-wallpaper-mode-matching-and-palette-refinement.md) and [ADR 0015](0015-windows-custom-mode-taskbar-zen-palette-and-adaptive-terminal.md).
 
+[ADR 0026](0026-verify-antigravity-hub-background-cache.md) revises the Antigravity Hub verification rule.
+
 ## Context
 
 Under [ADR 0015](0015-windows-custom-mode-taskbar-zen-palette-and-adaptive-terminal.md), One-Tone switched Windows to native Custom Mode (`SystemUsesLightTheme = 0`, preserving user `AppsUseLightTheme`) so taskbar and Start accent colors persist natively without a background daemon. All dual-mode Targets (`terminal`, `vscode`, `trae`, `antigravity-ide`, `chatgpt-app`, `matlab`, and Antigravity `config.json`) automatically follow `AppsUseLightTheme` switches at runtime.

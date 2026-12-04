@@ -290,7 +290,13 @@ class AntigravityAdapter:
             seeds = user_settings.get(table) if isinstance(user_settings, dict) else None
             expected = _seed_values(plan.palette_for(mode))
             verified = verified and isinstance(seeds, dict) and all(seeds.get(key) == value for key, value in expected.items())
-        verified = verified and storage_payload.get("hubSurfaceBackgroundColor") == mode_independent_surface(plan.seed_color)
+        # Antigravity replaces the startup fallback with the rendered background.
+        hub_colors = (
+            mode_independent_surface(plan.seed_color),
+            plan.palette_for("light")["surface"],
+            plan.palette_for("dark")["surface"],
+        )
+        verified = verified and storage_payload.get("hubSurfaceBackgroundColor") in hub_colors
         return AdapterResult(
             self.target,
             "ok" if verified else "failed",

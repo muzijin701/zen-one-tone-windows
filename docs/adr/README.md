@@ -44,3 +44,5 @@ The accepted decisions about field coverage, the canonical Plan Palette set, use
 [ADR 0024](0024-bind-theme-compatibility-to-plan.md) records the accepted design for Plan-bound Chrome sync isolation and version-bound GitHub Copilot theme updates and rollback. The verified Copilot Apply baseline is v7.
 
 [ADR 0025](0025-isolate-chrome-theme-sync-for-primary-account.md) 记录 Chrome 主账号的主题同步隔离、按账号回滚和重启验收要求。
+
+[ADR 0026](0026-verify-antigravity-hub-background-cache.md) 记录 Antigravity Hub 启动背景缓存的回写行为与校验规则。
