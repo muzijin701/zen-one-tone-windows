@@ -498,7 +498,7 @@ def test_github_copilot_cli_preview_apply_verify_rollback_round_trip(tmp_path, c
             "showPointerOnHover": False,
             "terminalMode": "dark",
         },
-        "version": 6,
+        "version": 7,
     }
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         conn.execute("CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)")

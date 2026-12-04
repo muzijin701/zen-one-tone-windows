@@ -10,14 +10,19 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from .palette import REQUIRED_KEYS, generate_mode_palettes, parse_hex_color, validate_mode_coherence, validate_palette
-from .github_copilot_presets import GITHUB_COPILOT_CATALOG_VERSION, GITHUB_COPILOT_PRESETS_BY_NAME, match_github_copilot_preset
+from .github_copilot_presets import (
+    GITHUB_COPILOT_CATALOG_VERSION,
+    GITHUB_COPILOT_PRESETS_BY_NAME,
+    THEME_SETTINGS_VERSION,
+    match_github_copilot_preset,
+)
 from .dsh_theme import DSH_VERSION
 from .inventory import expected_capabilities
 from .editor_instance import validate_editor_instance
 from .storage import atomic_write_text, validate_safe_component
 
 APPEARANCE_POLICY = {
-    "revision": "2026-11-29.v15",
+    "revision": "2026-12-04.v17",
     "windows.EnableTransparency": 0,
     "windows.taskbar_custom_mode": "shell_dark_preserve_app_mode",
     "windows.single_value_surfaces": "mode_independent_seed_derived_with_idesktopwallpaper",
@@ -257,6 +262,8 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
             if not Path(str(instance["config_path"])).is_absolute():
                 raise PlanIntegrityError(f"Plan chatgpt-app config_path must be absolute for {plan_id}")
         if target == "chrome" and status == "ok":
+            if type(instance.get("sync_isolation_required")) is not bool:
+                raise PlanIntegrityError(f"Plan chrome sync_isolation_required is invalid for {plan_id}")
             if not Path(str(instance["preferences_path"])).is_absolute():
                 raise PlanIntegrityError(f"Plan chrome preferences_path must be absolute for {plan_id}")
             if not str(instance["profile"]).strip():
@@ -267,8 +274,10 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
             if str(instance["preset_name"]) not in GITHUB_COPILOT_PRESETS_BY_NAME:
                 raise PlanIntegrityError(f"Plan github-copilot preset_name is invalid for {plan_id}")
             schema_version = instance.get("schema_version")
-            if type(schema_version) is not int or schema_version != 6:
+            if type(schema_version) is not int or schema_version != THEME_SETTINGS_VERSION:
                 raise PlanIntegrityError(f"Plan github-copilot schema_version is invalid for {plan_id}")
+            if instance.get("preset_catalog_version") != GITHUB_COPILOT_CATALOG_VERSION:
+                raise PlanIntegrityError(f"Plan github-copilot preset_catalog_version is invalid for {plan_id}")
         if target == "deepseek-harness" and status == "ok":
             if (
                 not all(Path(instance[key]).is_absolute() for key in required_instance_keys)

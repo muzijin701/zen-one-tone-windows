@@ -1,16 +1,18 @@
 from __future__ import annotations
 
-import json
 import os
-import re
 import shutil
 import tomllib
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Mapping
 
+import tomlkit
+from tomlkit.exceptions import TOMLKitError
+
 from ..plan import Plan
 from ..inventory import inventory_groups, inventory_report
-from ..storage import atomic_write_bytes, atomic_write_text
+from ..storage import atomic_write_text
 from .base import AdapterResult, field_capabilities
 
 CHATGPT_APP_CONFIG_SCHEMA_V1 = "chatgpt-app-config-v1"
@@ -40,7 +42,7 @@ def _load_payload(path: Path) -> tuple[str, dict[str, Any]] | None:
     try:
         text = _read_text(path)
         payload = tomllib.loads(text)
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError):
         return None
     return text, payload
 
@@ -52,10 +54,7 @@ def _is_v1_payload(payload: object) -> bool:
     if not isinstance(desktop, dict):
         return False
     appearance_theme = desktop.get("appearanceTheme")
-    has_theme_table = any(name in desktop for name in ("appearanceLightChromeTheme", "appearanceDarkChromeTheme"))
-    if appearance_theme is None and not has_theme_table:
-        return False
-    if appearance_theme is not None and appearance_theme not in {"dark", "light", "system"}:
+    if appearance_theme is not None and appearance_theme not in ("dark", "light", "system"):
         return False
     for table_name in ("appearanceLightChromeTheme", "appearanceDarkChromeTheme"):
         if table_name not in desktop:
@@ -146,51 +145,31 @@ def _missing_font_tables(payload: dict[str, Any]) -> tuple[str, ...]:
     )
 
 
-def _replace_verified_values(
-    text: str,
-    palettes: Mapping[str, Mapping[str, str]],
-    missing_font_tables: tuple[str, ...],
-) -> str:
-    updates = _theme_updates(palettes)
-    pending = {section: dict(values) for section, values in updates.items()}
-    section = ""
-    output: list[str] = []
-    header_pattern = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?(?:\r?\n)?$")
-    assignment_pattern = re.compile(r"^(\s*)([A-Za-z0-9_-]+)(\s*=\s*)(.*?)(\r?\n)?$")
-    for line in text.splitlines(keepends=True):
-        header = header_pattern.match(line)
-        if header:
-            if output and not output[-1].endswith(("\n", "\r")):
-                output.append("\n")
-            for key, value in pending.pop(section, {}).items():
-                output.append(f"{key} = {json.dumps(value)}\n")
-            section = header.group(1)
-            output.append(line)
-            continue
-        assignment = assignment_pattern.match(line)
-        if assignment and section in _THEME_TABLES and assignment.group(2) == "semanticColors":
-            # Replace inline semanticColors = { ... } by omitting it here so the managed table block is emitted cleanly.
-            continue
-        replacement = updates.get(section, {}).get(assignment.group(2)) if assignment else None
-        if replacement is None:
-            output.append(line)
-            continue
-        newline = assignment.group(5) or ""
-        pending.get(section, {}).pop(assignment.group(2), None)
-        output.append(f"{assignment.group(1)}{assignment.group(2)}{assignment.group(3)}{json.dumps(replacement)}{newline}")
-    if output and not output[-1].endswith(("\n", "\r")):
-        output.append("\n")
-    for key, value in pending.pop(section, {}).items():
-        output.append(f"{key} = {json.dumps(value)}\n")
-    for table_name, values in pending.items():
-        if values:
-            output.append(f"\n[{table_name}]\n")
-            output.extend(f"{key} = {json.dumps(value)}\n" for key, value in values.items())
-    for table_name in missing_font_tables:
-        if output and not output[-1].endswith(("\n", "\r")):
-            output.append("\n")
-        output.append(f"\n[{table_name}.fonts]\n")
-    return "".join(output)
+def _restore_items(current, original, keys: tuple[str, ...]) -> None:
+    for key in keys:
+        if key in original:
+            if key not in current or current[key] != original[key]:
+                current[key] = deepcopy(original.item(key))
+        else:
+            current.pop(key, None)
+
+
+def _restore_theme(current, original, name: str) -> None:
+    if name not in current and name not in original:
+        return
+    baseline = original.get(name, tomlkit.table())
+    theme = current.setdefault(name, tomlkit.table())
+    _restore_items(theme, baseline, (*_THEME_FIELDS, "accentSource", "contrast", "opaqueWindows"))
+
+    if "semanticColors" in theme or "semanticColors" in baseline:
+        semantic = theme.setdefault("semanticColors", tomlkit.table())
+        _restore_items(semantic, baseline.get("semanticColors", tomlkit.table()), _SEMANTIC_FIELDS)
+        if "semanticColors" not in baseline and not semantic:
+            del theme["semanticColors"]
+    if "fonts" not in baseline and "fonts" in theme and not theme["fonts"]:
+        del theme["fonts"]
+    if name not in original and not theme:
+        del current[name]
 
 
 def _matches_plan(payload: dict[str, Any], plan: Plan) -> bool:
@@ -288,17 +267,25 @@ class CodexAdapter:
         document = self._document()
         if document is None or self.config_path is None:
             return _skip_result(f"ChatGPT App config.toml does not match {CHATGPT_APP_CONFIG_SCHEMA_V1}")
-        original, payload = document
-        updated = _replace_verified_values(
-            original,
-            {mode: plan.palette_for(mode) for mode in ("light", "dark")},
-            _missing_font_tables(payload),
-        )
+        original, _ = document
         try:
+            updated_document = tomlkit.parse(original)
+            for path, values in _theme_updates(plan.palettes).items():
+                section = updated_document
+                for name in path.split("."):
+                    section = section.setdefault(name, tomlkit.table())
+                section.update(values)
+            for table_name in _THEME_TABLES:
+                name = table_name.removeprefix("desktop.")
+                updated_document["desktop"][name].setdefault("fonts", tomlkit.table())
+            updated = updated_document.as_string()
             candidate = tomllib.loads(updated)
             if not _is_v1_payload(candidate) or not _matches_plan(candidate, plan):
                 return _skip_result("ChatGPT App TOML layout cannot be safely updated; configuration preserved")
-            atomic_write_text(self.config_path, updated, newline="")
+            if _read_text(self.config_path) != original:
+                return _skip_result("ChatGPT App config.toml changed during Apply; configuration preserved")
+            if updated != original:
+                atomic_write_text(self.config_path, updated, newline="")
             return AdapterResult(
                 self.target,
                 "ok",
@@ -308,7 +295,7 @@ class CodexAdapter:
                 version=CHATGPT_APP_CONFIG_SCHEMA_V1,
                 metadata=_theme_metadata(plan, "applied", target_instance=self.target_instance()),
             )
-        except tomllib.TOMLDecodeError:
+        except (TOMLKitError, tomllib.TOMLDecodeError, TypeError, ValueError):
             return _skip_result("ChatGPT App TOML layout cannot be safely updated; configuration preserved")
         except OSError as error:
             return AdapterResult(self.target, "failed", False, False, f"ChatGPT App apply failed: {error}", version=CHATGPT_APP_CONFIG_SCHEMA_V1)
@@ -340,16 +327,34 @@ class CodexAdapter:
         if not backup.is_file():
             return AdapterResult(self.target, "failed", False, False, "ChatGPT App config.toml backup not found", version=CHATGPT_APP_CONFIG_SCHEMA_V1)
         try:
-            backup_bytes = backup.read_bytes()
-            atomic_write_bytes(target_path, backup_bytes)
-            restored = target_path.read_bytes() == backup_bytes
+            before = _load_payload(target_path)
+            saved = _load_payload(backup)
+            if before is None or saved is None or not all(_is_v1_payload(doc[1]) for doc in (before, saved)):
+                raise ValueError("current or saved config.toml has an unsupported layout")
+            current_doc = tomlkit.parse(before[0])
+            baseline = tomlkit.parse(saved[0])
+            desktop = current_doc["desktop"]
+            original = baseline["desktop"]
+            _restore_items(desktop, original, ("appearanceTheme",))
+            for table_name in _THEME_TABLES:
+                _restore_theme(desktop, original, table_name.removeprefix("desktop."))
+            candidate = current_doc.as_string()
+            actual = tomllib.loads(candidate)
+            if actual != current_doc.unwrap() or not _is_v1_payload(actual):
+                raise ValueError("restored TOML does not match the updated configuration")
+            if _read_text(target_path) != before[0]:
+                raise ValueError("config.toml changed during Rollback")
+            changed = candidate != before[0]
+            if changed:
+                atomic_write_text(target_path, candidate, newline="")
+            restored = _read_text(target_path) == candidate
             return AdapterResult(
                 self.target,
                 "ok" if restored else "failed",
-                True,
+                changed,
                 restored,
-                "ChatGPT App config.toml restored" if restored else "ChatGPT App config.toml restore verification failed",
+                "ChatGPT App managed theme restored" if restored else "ChatGPT App config.toml restore verification failed",
                 version=CHATGPT_APP_CONFIG_SCHEMA_V1,
             )
-        except OSError as error:
+        except (OSError, TypeError, ValueError, TOMLKitError) as error:
             return AdapterResult(self.target, "failed", False, False, f"ChatGPT App rollback failed: {error}", version=CHATGPT_APP_CONFIG_SCHEMA_V1)

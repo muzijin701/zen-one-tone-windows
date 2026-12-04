@@ -40,3 +40,5 @@ The accepted decisions about field coverage, the canonical Plan Palette set, use
 [ADR 0022](0022-deepseek-harness-theme-bundle.md) records the startup-loaded theme bundle, confirmed Apply installation, managed shutdown, and system appearance for official DeepSeek Harness on Windows. It is included in default sync.
 
 [ADR 0023](0023-centralize-plugin-distribution.md) records distribution through a shared public Marketplace, the transition for existing installs, and bundled personal branding.
+
+[ADR 0024](0024-bind-theme-compatibility-to-plan.md) records the accepted design for Plan-bound Chrome sync isolation and version-bound GitHub Copilot theme updates and rollback. The verified Copilot Apply baseline is v7.

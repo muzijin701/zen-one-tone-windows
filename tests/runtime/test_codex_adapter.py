@@ -31,7 +31,11 @@ def test_chatgpt_repairs_missing_semantics_follows_system_and_restores(tmp_path)
     assert not adapter.verify(plan).verified
     assert path.read_bytes() == before
     assert adapter.rollback(tmp_path / "backup").verified
-    assert path.read_bytes() == original
+    expected = tomllib.loads(original.decode("utf-8"))
+    actual = tomllib.loads(path.read_text(encoding="utf-8"))
+    added = actual["desktop"]["appearanceLightChromeTheme"]["semanticColors"].pop("unmanaged")
+    assert added == plan.palette_for("light")["success_text"]
+    assert actual == expected
 
 
 def write_codex_v1_fixture(path):
@@ -108,19 +112,21 @@ def test_codex_initializes_missing_chrome_theme_tables_and_handles_inline_semant
     assert "appearanceLightChromeTheme" in payload["desktop"]
     assert "appearanceDarkChromeTheme" in payload["desktop"]
     assert adapter.rollback(tmp_path / "backup").verified is True
-    assert path.read_bytes() == original
+    assert path.read_bytes().rstrip() == original.rstrip()
 
-    # Inline semanticColors table must be cleanly replaced without duplicate TOML keys.
+    # Inline semanticColors must keep unknown entries when the managed colors change.
     path.write_text(
         '[desktop]\nappearanceTheme = "dark"\n\n'
         '[desktop.appearanceLightChromeTheme]\n'
         'surface = "#FFFFFF"\n'
-        'semanticColors = { diffAdded = "#00FF00", diffRemoved = "#FF0000", skill = "#0000FF" }\n',
+        'semanticColors = { diffAdded = "#00FF00", diffRemoved = "#FF0000", skill = "#0000FF", custom = "keep" }\n',
         encoding="utf-8",
     )
     adapter2 = CodexAdapter(path)
     assert adapter2.apply(plan).status == "ok"
     assert adapter2.verify(plan).verified is True
+    light = tomllib.loads(path.read_text(encoding="utf-8"))["desktop"]["appearanceLightChromeTheme"]
+    assert light["semanticColors"]["custom"] == "keep"
 
 
 def test_codex_malformed_toml_is_skipped(tmp_path):
@@ -204,7 +210,7 @@ def test_codex_apply_repairs_missing_fonts_and_enforces_solid_chrome(tmp_path):
         assert theme["contrast"] == 100
     assert adapter.verify(plan).verified is True
     assert adapter.rollback(tmp_path / "backup").verified is True
-    assert path.read_bytes() == original
+    assert path.read_bytes().rstrip() == original.rstrip()
 
 
 def test_codex_verify_requires_fonts_solid_chrome_and_maximum_contrast(tmp_path):
@@ -286,3 +292,25 @@ def test_codex_wrong_type_fonts_are_skipped_without_writing(tmp_path):
     assert adapter.detect().status == "skipped"
     assert adapter.apply(plan).status == "skipped"
     assert path.read_bytes() == original
+
+
+def test_codex_first_theme_rollback_preserves_later_settings(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[desktop]\nunrelated = "before"\n', encoding="utf-8")
+    adapter = CodexAdapter(path)
+    plan = create_plan("#C7EDCC", ["chatgpt-app"])
+    assert adapter.detect().status == "ok"
+    assert adapter.snapshot(tmp_path / "backup").status == "ok"
+    assert adapter.apply(plan).status == "ok"
+    assert adapter.verify(plan).verified
+
+    text = path.read_text(encoding="utf-8").replace(
+        "[desktop.appearanceLightChromeTheme]\n",
+        '[desktop.appearanceLightChromeTheme]\ncustom = "after"\n',
+    )
+    path.write_text(text.replace('unrelated = "before"', 'unrelated = "after"') + '\n[mcp_servers.example]\ncommand = "example"\n', encoding="utf-8")
+    assert adapter.rollback(tmp_path / "backup").verified
+    assert tomllib.loads(path.read_text(encoding="utf-8")) == {
+        "desktop": {"unrelated": "after", "appearanceLightChromeTheme": {"custom": "after"}},
+        "mcp_servers": {"example": {"command": "example"}},
+    }

@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-25; supersedes the Chrome Sync caveat / manual default-theme reset clause of [ADR 0018](0018-chrome-native-preferences-dynamic-theme.md); extends the Chrome `Preferences` boundary in [ADR 0019](0019-managed-process-shutdown-and-reliability.md).
 
+See [ADR 0024](0024-bind-theme-compatibility-to-plan.md) for the compatibility revision and current implementation status.
+
 ## Context
 
 Following [ADR 0018](0018-chrome-native-preferences-dynamic-theme.md) and [ADR 0019](0019-managed-process-shutdown-and-reliability.md), live verification on a signed-in Google Chrome desktop profile showed that writing a new Seed Color (green `#22C55E`, `user_color2 = -14498466`) to `Preferences` still reverted to the user's older purple cloud theme (`-8635667`) on launch when Chrome Sync held an active theme (`sync.themes = true` and `browser.theme.saved_local_theme` present).

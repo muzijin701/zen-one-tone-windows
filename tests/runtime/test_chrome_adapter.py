@@ -613,3 +613,40 @@ def test_chrome_managed_process_shutdown_graceful_force_and_fail_closed(tmp_path
         process_closer=lambda: (False, "cannot kill"),
     )
     assert stubborn.rollback(store.backup_path_for(record.id, "chrome")).status == "failed"
+
+
+def test_chrome_plan_freezes_sync_isolation_and_accepts_disabled_signin_state(tmp_path):
+    pref = _write_preferences(tmp_path / "Default" / "Preferences", {
+        "browser": {"theme": {"saved_local_theme": "old"}},
+        "sync": {"data_type_status_for_sync_to_signin": {"themes": False}},
+    })
+    preview = ChromeAdapter(preferences_path=pref, process_probe=_stopped_probe)
+    instance = preview.target_instance()
+    assert instance["sync_isolation_required"] is False
+    plan = create_plan("#C7EDCC", ["chrome"], target_instances={"chrome": instance})
+    adapter = ChromeAdapter(target_instance=instance, process_probe=_stopped_probe)
+    assert adapter.apply(plan).status == "ok"
+    assert adapter.verify(plan).verified
+    raw = json.loads(pref.read_text(encoding="utf-8"))
+    assert raw["sync"] == {"data_type_status_for_sync_to_signin": {"themes": False}}
+    assert "saved_local_theme" not in raw["browser"]["theme"]
+
+    raw["sync"]["data_type_status_for_sync_to_signin"]["themes"] = True
+    _write_preferences(pref, raw)
+    before = pref.read_bytes()
+    assert not adapter.verify(plan).verified
+    result = adapter.apply(plan)
+    assert result.status == "failed"
+    assert result.metadata["aborted_before_write"]
+    assert pref.read_bytes() == before
+
+    active_instance = ChromeAdapter(preferences_path=pref, process_probe=_stopped_probe).target_instance()
+    assert active_instance["sync_isolation_required"] is True
+    active_plan = create_plan("#C7EDCC", ["chrome"], target_instances={"chrome": active_instance})
+    active_adapter = ChromeAdapter(target_instance=active_instance, process_probe=_stopped_probe)
+    assert active_adapter.apply(active_plan).status == "ok"
+    assert active_adapter.verify(active_plan).verified
+    raw = json.loads(pref.read_text(encoding="utf-8"))
+    del raw["sync"]["themes"], raw["sync"]["keep_everything_synced"]
+    _write_preferences(pref, raw)
+    assert not active_adapter.verify(active_plan).verified

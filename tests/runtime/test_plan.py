@@ -10,7 +10,7 @@ def _chrome_instance(tmp_path):
     pref = tmp_path / "Google" / "Chrome" / "User Data" / "Default" / "Preferences"
     pref.parent.mkdir(parents=True, exist_ok=True)
     pref.write_text(json.dumps({"browser": {"theme": {}}}), encoding="utf-8")
-    return pref, {"status": "ok", "preferences_path": str(pref), "profile": "Default", "source": "explicit"}
+    return pref, {"status": "ok", "preferences_path": str(pref), "profile": "Default", "source": "explicit", "sync_isolation_required": False}
 
 
 def test_old_plan_requires_preview_without_blocking_historical_rollback(tmp_path):
@@ -286,7 +286,7 @@ def test_plan_rejects_missing_or_relative_chrome_target_instance(tmp_path):
         "#22C55E",
         ["chrome"],
         plan_id="plan-chrome-rel-inst-001",
-        target_instances={"chrome": {"status": "ok", "preferences_path": "Default/Preferences", "profile": "Default"}},
+        target_instances={"chrome": {"status": "ok", "preferences_path": "Default/Preferences", "profile": "Default", "sync_isolation_required": False}},
     )
     save_plan(relative_plan, tmp_path)
     with pytest.raises(PlanIntegrityError, match="absolute"):
@@ -319,7 +319,7 @@ def test_plan_validates_frozen_github_copilot_target_instance(tmp_path):
         "#22C55E",
         ["github-copilot"],
         plan_id="plan-copilot-valid-001",
-        target_instances={"github-copilot": {"status": "ok", "data_db_path": str(db_path), "schema_version": 6}},
+        target_instances={"github-copilot": {"status": "ok", "data_db_path": str(db_path), "schema_version": 7}},
     )
     assert valid_plan.target_instances["github-copilot"]["preset_name"] == "Django Reborn Again"
     save_plan(valid_plan, tmp_path)
@@ -327,8 +327,8 @@ def test_plan_validates_frozen_github_copilot_target_instance(tmp_path):
 
     # Unknown preset_name or relative path or bad schema_version must be rejected
     for suffix, mutated in (
-        ("rel", {"status": "ok", "data_db_path": "relative/data.db", "schema_version": 6, "preset_name": "GitHub"}),
-        ("preset", {"status": "ok", "data_db_path": str(db_path), "schema_version": 6, "preset_name": "NonExistentTheme"}),
+        ("rel", {"status": "ok", "data_db_path": "relative/data.db", "schema_version": 7, "preset_name": "GitHub"}),
+        ("preset", {"status": "ok", "data_db_path": str(db_path), "schema_version": 7, "preset_name": "NonExistentTheme"}),
         ("ver", {"status": "ok", "data_db_path": str(db_path), "schema_version": 5, "preset_name": "GitHub"}),
     ):
         payload = valid_plan.to_dict()

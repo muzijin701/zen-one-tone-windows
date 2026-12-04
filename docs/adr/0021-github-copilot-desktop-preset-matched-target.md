@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-29; extends [ADR 0006](0006-mode-coherence-and-system-following.md), [ADR 0010](0010-evidence-backed-appearance-policy.md), and [ADR 0019](0019-managed-process-shutdown-and-reliability.md).
 
+See [ADR 0024](0024-bind-theme-compatibility-to-plan.md) for the compatibility revision and current implementation status.
+
 ## Context
 
 Inspecting the official Windows GitHub Copilot desktop app (`github.exe`, `github/app` v1.5.0, Tauri + WebView2) and its local persistence established four empirical facts:

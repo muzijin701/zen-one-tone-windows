@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -15,6 +16,7 @@ from ..github_copilot_presets import (
     GITHUB_COPILOT_CATALOG_VERSION,
     GITHUB_COPILOT_PRESETS,
     GITHUB_COPILOT_PRESETS_BY_NAME,
+    THEME_SETTINGS_VERSION,
     GitHubCopilotPreset,
     match_github_copilot_preset,
 )
@@ -29,18 +31,19 @@ from .base import (
     field_capabilities,
     probe_windows_process,
     verify_unredirected_path,
+    win32_file_version,
 )
 
 if TYPE_CHECKING:
     from ..plan import Plan
 
-GITHUB_COPILOT_SCHEMA_V1 = "github-copilot-app-state-v6"
+GITHUB_COPILOT_SCHEMA_V1 = "github-copilot-app-state-v7"
 THEME_SETTINGS_KEY = "theme-settings-v2"
-THEME_SETTINGS_VERSION = 6
 FIRST_PAINT_KEY = "native-first-paint-theme-v1"
 _MANAGED_STATE_KEYS: tuple[str, ...] = ("themeName", "mode", "terminalMode")
 _DEFAULT_THEME_STATE: dict[str, Any] = {
     "themeName": "GitHub",
+    "imageTheme": None,
     "mode": "system",
     "colorMode": "default",
     "highContrast": False,
@@ -134,7 +137,7 @@ def _generated_values(plan: Plan) -> dict[str, Any]:
     }
 
 
-def _read_app_state_snapshot(conn: sqlite3.Connection) -> tuple[bool, bool, dict[str, dict[str, Any]], str]:
+def _read_app_state_snapshot(conn: sqlite3.Connection, *, expected_version: int = THEME_SETTINGS_VERSION) -> tuple[bool, bool, dict[str, dict[str, Any]], str]:
     """Validate app_state table schema and read theme rows on an open SQLite connection."""
     table = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='app_state'"
@@ -163,9 +166,9 @@ def _read_app_state_snapshot(conn: sqlite3.Connection) -> tuple[bool, bool, dict
             return False, has_updated_at, {}, f"GitHub Copilot app_state['{key}'] must be a JSON object"
         if key == THEME_SETTINGS_KEY:
             version = parsed.get("version")
-            if not _is_strict_int(version) or version != THEME_SETTINGS_VERSION:
+            if not _is_strict_int(version) or version != expected_version:
                 return False, has_updated_at, {}, (
-                    f"Unsupported GitHub Copilot {THEME_SETTINGS_KEY} version: {version!r} (expected {THEME_SETTINGS_VERSION})"
+                    f"Unsupported GitHub Copilot {THEME_SETTINGS_KEY} version: {version!r} (expected {expected_version})"
                 )
             if not isinstance(parsed.get("state"), dict):
                 return False, has_updated_at, {}, f"GitHub Copilot {THEME_SETTINGS_KEY}.state must be a JSON object"
@@ -178,13 +181,13 @@ def _read_app_state_snapshot(conn: sqlite3.Connection) -> tuple[bool, bool, dict
     return True, has_updated_at, rows, "ok"
 
 
-def _read_and_validate_db(path: Path) -> tuple[bool, Path | None, bool, dict[str, dict[str, Any]], str]:
+def _read_and_validate_db(path: Path, *, expected_version: int = THEME_SETTINGS_VERSION) -> tuple[bool, Path | None, bool, dict[str, dict[str, Any]], str]:
     ok_path, resolved, path_err = verify_unredirected_path(path, "GitHub Copilot data.db", require_file=True)
     if not ok_path or resolved is None:
         return False, None, False, {}, path_err
     try:
         with contextlib.closing(sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True)) as conn:
-            ok_rows, has_updated_at, rows, row_err = _read_app_state_snapshot(conn)
+            ok_rows, has_updated_at, rows, row_err = _read_app_state_snapshot(conn, expected_version=expected_version)
     except (sqlite3.Error, OSError, ValueError) as error:
         return False, resolved, False, {}, f"GitHub Copilot data.db unreadable: {error}"
     if not ok_rows:
@@ -205,6 +208,17 @@ def _state_digest(rows: Mapping[str, Mapping[str, Any]]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _installed_theme_schema() -> int | None:
+    executable = os.environ.get("ONE_TONE_GITHUB_COPILOT_EXECUTABLE") or shutil.which("github.exe")
+    if not executable:
+        return None
+    path = Path(executable)
+    if not path.is_absolute() or path.name.lower() != "github.exe":
+        return None
+    version = win32_file_version(path)
+    return THEME_SETTINGS_VERSION if version == f"{GITHUB_COPILOT_CATALOG_VERSION}.0" else None
+
+
 def discover_github_copilot_instance(
     userprofile: Path | None = None,
     *,
@@ -223,13 +237,17 @@ def discover_github_copilot_instance(
         home = userprofile if userprofile is not None else Path(os.environ.get("USERPROFILE", Path.home()))
         candidate, source = _abs_unexpanded_path(home / ".copilot" / "data.db"), "default"
 
-    ok, _, _, _, reason = _read_and_validate_db(candidate)
+    ok, _, _, rows, reason = _read_and_validate_db(candidate)
     if not ok:
         return {"status": "skipped", "reason": reason}
+    theme_row = rows[THEME_SETTINGS_KEY]
+    schema_version = theme_row["parsed"]["version"] if theme_row["present"] else _installed_theme_schema()
+    if schema_version is None:
+        return {"status": "skipped", "reason": "GitHub Copilot theme row is absent and the installed app's theme schema version is unverified"}
     return {
         "status": "ok",
         "data_db_path": str(candidate),
-        "schema_version": THEME_SETTINGS_VERSION,
+        "schema_version": schema_version,
         "source": source,
     }
 
@@ -403,7 +421,13 @@ class GitHubCopilotAdapter:
             return False, None, {}, instance, str(instance.get("reason") or "GitHub Copilot data.db not found")
         path = Path(str(instance["data_db_path"]))
         ok, _, _, rows, reason = _read_and_validate_db(path)
-        return (True, path, rows, instance, "ok") if ok else (False, path, {}, instance, reason)
+        if not ok:
+            return False, path, {}, instance, reason
+        theme = rows[THEME_SETTINGS_KEY]
+        schema_version = theme["parsed"]["version"] if theme["present"] else _installed_theme_schema()
+        if schema_version != instance.get("schema_version"):
+            return False, path, {}, instance, "GitHub Copilot theme schema version no longer matches Preview. Run Preview again."
+        return True, path, rows, instance, "ok"
 
     def detect(self) -> AdapterResult:
         ok, path, _, instance, reason = self._load_checked()
@@ -445,6 +469,7 @@ class GitHubCopilotAdapter:
             first_paint_row = rows[FIRST_PAINT_KEY]
             state_payload = {
                 "schema": GITHUB_COPILOT_SCHEMA_V1,
+                "schema_version": instance["schema_version"],
                 "data_db_path": str(path),
                 "snapshot_state_sha256": _state_digest(rows),
                 "theme_settings": {
@@ -482,6 +507,8 @@ class GitHubCopilotAdapter:
             state = json.loads((backup_dir / "github-copilot-state.json").read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
             return False, None, f"GitHub Copilot snapshot state unreadable: {error}"
+        if not isinstance(state, dict) or state.get("schema_version") != THEME_SETTINGS_VERSION:
+            return False, None, "GitHub Copilot snapshot theme schema version is invalid"
         snap_path, snap_sha = state.get("data_db_path"), state.get("snapshot_state_sha256")
         if not isinstance(snap_path, str) or not snap_path or not Path(snap_path).is_absolute():
             return False, None, f"GitHub Copilot snapshot data_db_path is invalid: {snap_path!r}"
@@ -550,7 +577,10 @@ class GitHubCopilotAdapter:
                     if theme_entry["present"]:
                         theme_payload = copy.deepcopy(theme_entry["parsed"])
                     else:
-                        theme_payload = {"state": dict(_DEFAULT_THEME_STATE), "version": THEME_SETTINGS_VERSION}
+                        schema_version = _installed_theme_schema()
+                        if schema_version != instance["schema_version"]:
+                            raise _WriteTargetRedirectedError("GitHub Copilot installed theme schema version changed before write")
+                        theme_payload = {"state": dict(_DEFAULT_THEME_STATE), "version": schema_version}
                     state_section = theme_payload["state"]
                     state_section["themeName"] = preset.name
                     state_section["mode"] = "system"
@@ -697,11 +727,16 @@ class GitHubCopilotAdapter:
             return None, None, f"GitHub Copilot backup state unreadable: {error}"
         if (
             not isinstance(state, dict)
-            or state.get("schema") != GITHUB_COPILOT_SCHEMA_V1
+            or state.get("schema") not in (GITHUB_COPILOT_SCHEMA_V1, "github-copilot-app-state-v6")
             or not isinstance(state.get("theme_settings"), dict)
             or not isinstance(state.get("first_paint"), dict)
         ):
             return None, None, "GitHub Copilot backup state is invalid"
+        legacy = state["schema"] == "github-copilot-app-state-v6"
+        expected_version = 6 if legacy else THEME_SETTINGS_VERSION
+        if state.get("schema_version", 6 if legacy else None) != expected_version:
+            return None, None, "GitHub Copilot rollback snapshot theme schema version is unsupported"
+        state["schema_version"] = expected_version
         theme_snap = state["theme_settings"]
         if not isinstance(theme_snap.get("managed_fields"), dict):
             return None, None, "GitHub Copilot backup state is missing managed_fields"
@@ -736,15 +771,16 @@ class GitHubCopilotAdapter:
         return state, frozen_path, ""
 
     def rollback(self, backup_dir: Path, metadata: Mapping[str, Any] | None = None) -> AdapterResult:
-        blocked, block_reason, _ = self._ensure_process_stopped()
-        if blocked:
-            return self._fail(block_reason)
         state, frozen_path, state_err = self._load_rollback_state(backup_dir, metadata)
         if state is None or frozen_path is None:
             return self._fail(state_err)
-        ok_load, _, _, _, load_err = _read_and_validate_db(frozen_path)
+        expected_version = state["schema_version"]
+        ok_load, _, _, _, load_err = _read_and_validate_db(frozen_path, expected_version=expected_version)
         if not ok_load:
             return self._fail(f"GitHub Copilot rollback aborted (data.db invalid): {load_err}")
+        blocked, block_reason, _ = self._ensure_process_stopped()
+        if blocked:
+            return self._fail(block_reason)
 
         theme_snap = state["theme_settings"]
         fp_snap = state["first_paint"]
@@ -759,14 +795,16 @@ class GitHubCopilotAdapter:
                     blocked_now, block_now_reason = self._is_process_blocked()
                     if blocked_now:
                         raise _LiveProcessBlockedError(block_now_reason)
-                    ok_rows, has_updated_at, current_rows, row_err = _read_app_state_snapshot(conn)
+                    ok_rows, has_updated_at, current_rows, row_err = _read_app_state_snapshot(conn, expected_version=expected_version)
                     if not ok_rows:
                         raise _WriteTargetRedirectedError(row_err)
+                    current_theme = current_rows[THEME_SETTINGS_KEY]
+                    if not current_theme["present"] and _installed_theme_schema() != expected_version:
+                        raise _WriteTargetRedirectedError("GitHub Copilot rollback aborted: theme schema cannot be confirmed")
 
                     if not theme_snap.get("present"):
                         conn.execute("DELETE FROM app_state WHERE key = ?", (THEME_SETTINGS_KEY,))
                     else:
-                        current_theme = current_rows[THEME_SETTINGS_KEY]
                         if current_theme["present"]:
                             restored_obj = copy.deepcopy(current_theme["parsed"])
                             restored_state = restored_obj["state"]
@@ -817,7 +855,7 @@ class GitHubCopilotAdapter:
                 changed=committed,
             )
 
-        ok_verify, _, _, verify_rows, _ = _read_and_validate_db(frozen_path)
+        ok_verify, _, _, verify_rows, _ = _read_and_validate_db(frozen_path, expected_version=expected_version)
         restored = False
         if ok_verify:
             verified_theme = verify_rows[THEME_SETTINGS_KEY]

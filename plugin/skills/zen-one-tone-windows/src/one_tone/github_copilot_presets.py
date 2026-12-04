@@ -4,7 +4,8 @@ from dataclasses import dataclass
 
 from .palette import _oklch_components
 
-GITHUB_COPILOT_CATALOG_VERSION = "1.5.0"
+GITHUB_COPILOT_CATALOG_VERSION = "1.6.0"
+THEME_SETTINGS_VERSION = 7
 
 
 @dataclass(frozen=True)
@@ -16,7 +17,7 @@ class GitHubCopilotPreset:
     dark_accent: str
 
 
-# Verified against local GitHub Copilot desktop v1.5.0 (github.exe) bundled theme catalog.
+# Verified against local GitHub Copilot desktop v1.6.0 (github.exe) bundled theme catalog.
 GITHUB_COPILOT_PRESETS: tuple[GitHubCopilotPreset, ...] = (
     GitHubCopilotPreset("A cup of coffee", "#FBFBFB", "#1E1E1E", "#0451A5", "#2472C8"),
     GitHubCopilotPreset("ABOLKOG", "#FFFFFF", "#282C34", "#81A1C1", "#81A1C1"),

@@ -26,7 +26,7 @@
 8. As a user running Apply, I want the ChatGPT App Adapter to update `config.toml` atomically, so that an interrupted write cannot leave a truncated configuration file.
 9. As a user running Apply, I want unknown configuration keys preserved, so that unrelated ChatGPT App settings survive a theme change.
 10. As a user running Apply, I want both Light and Dark theme tables updated together, so that switching the App appearance does not reveal a stale half-applied palette.
-11. As a user running Apply, I want the current appearance mode and unrelated appearance preferences preserved, so that theme application does not force light or dark mode.
+11. As a user running Apply, I want the theme to follow system appearance and preserve unrelated preferences, so that theme application leaves my system light/dark setting intact.
 12. As a user whose installed App schema differs from the verified schema, I want the operation to fail closed or report `skipped`, so that unsupported fields are never guessed or written.
 13. As a user running Verify, I want verification to compare the current App configuration with the Plan without changing files, so that verification is safe to repeat.
 14. As a user running Rollback, I want only the selected Transaction's snapshot restored, so that unrelated transactions and settings remain untouched.
@@ -46,7 +46,7 @@
 - The ChatGPT App Adapter continues to read and atomically rewrite the user `config.toml` file, preserving unknown TOML keys and unrelated desktop settings.
 - The adapter writes only the already verified ChatGPT App v1 theme fields: Light/Dark surface, ink, accent, contrast, and semantic color roles. It does not infer undocumented fields.
 - Light and Dark tables use the same Seed-derived Tonal surface family and preserve mode coherence. Accent is used for emphasis backgrounds and borders, not as dense text.
-- The adapter must keep the user's `appearanceTheme` and must not alter system light/dark mode, auto-colorization, or high-contrast settings.
+- The adapter follows system appearance under ADR 0006 and preserves system light/dark mode, auto-colorization, and high-contrast settings.
 - The AdapterResult runtime schema identity is renamed from the legacy Codex configuration schema identity to a ChatGPT App configuration schema identity. Plans do not carry this AdapterResult version; legacy Plans are rejected by their `codex` Target.
 - Plan loading rejects a legacy `codex` Target with an explicit integrity error. No automatic Plan migration is added.
 - Runtime cleanup, if files exist, is limited to explicit JSON files under the Skill-local `plans` directory. Transaction records, snapshots, configuration files, and files outside that directory are preserved.
@@ -54,11 +54,18 @@
 - Documentation uses “ChatGPT desktop app” for the product and “ChatGPT App” for the Target; “Codex CLI/TUI” is reserved for the excluded terminal product.
 - The implementation does not depend on a public UI import/export API. A future API-based integration would require a separate specification.
 
+## First-time initialization and field-level rollback
+
+A parseable `config.toml` with an existing valid `[desktop]` table is eligible for first-time theme initialization even if all three appearance fields are absent. Existing managed fields must still pass their type checks. A missing or invalid `[desktop]` table, or an incompatible managed field, remains `skipped`. Apply initializes the verified Light and Dark theme fields and sets `desktop.appearanceTheme = "system"` in line with [ADR 0006](../adr/0006-mode-coherence-and-system-following.md).
+
+Rollback must restore the original presence and value of each managed setting. For a first-time initialization this removes fields created by the transaction, while preserving independent settings added to the file afterward, including unrelated keys inside theme tables. If the current TOML layout prevents a safe field-level restoration, preserve the file and report rollback failure.
+
 ## Testing Decisions
 
 - Tests verify external behavior at the highest existing seam: target selection and inventory, Plan serialization and validation, Adapter preview/apply, atomic configuration preservation, Verify, and transaction behavior.
 - Tests must assert that `chatgpt-app` is accepted and `codex` is rejected as a legacy Target.
-- Adapter tests must cover both Light and Dark tables, all verified v1 color fields, preservation of unknown keys, preservation of appearance mode, and the expected structured result.
+- The compatibility revision requires first-time initialization from a valid `[desktop]` without any appearance fields, refusal of an incompatible field type, and rollback that removes initialized fields while preserving unrelated changes made after Apply.
+- Adapter tests must cover both Light and Dark tables, all verified v1 color fields, preservation of unknown keys, system appearance following, preservation of system mode, and the expected structured result.
 - Transaction tests must cover snapshot-before-write, successful rollback, failed or skipped target reporting, and configuration restoration.
 - Cleanup tests, when runtime fixtures are present, must prove that only Skill-local `plans/*.json` files are removed and that transactions and configuration remain.
 - No browser, Electron, or desktop UI automation is required for this change; the configuration seam is the acceptance boundary.

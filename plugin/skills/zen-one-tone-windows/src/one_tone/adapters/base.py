@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import struct
 import subprocess
 import sys
 import time
@@ -14,6 +15,30 @@ from ..inventory import field_inventory_for
 
 AdapterStatus = Literal["ok", "partial", "failed", "skipped"]
 _ERROR_NO_MORE_FILES = 18
+
+
+def win32_file_version(executable: Path) -> str | None:
+    if not executable.is_file() or not hasattr(ctypes, "windll") or not hasattr(ctypes.windll, "version"):
+        return None
+    try:
+        version_dll = ctypes.windll.version
+        size = version_dll.GetFileVersionInfoSizeW(str(executable), None)
+        if not size:
+            return None
+        buffer = ctypes.create_string_buffer(size)
+        if not version_dll.GetFileVersionInfoW(str(executable), 0, size, buffer):
+            return None
+        value_ptr = ctypes.c_void_p()
+        value_len = ctypes.c_uint()
+        if not version_dll.VerQueryValueW(buffer, "\\", ctypes.byref(value_ptr), ctypes.byref(value_len)):
+            return None
+        if not value_ptr.value or value_len.value < 16:
+            return None
+        raw = ctypes.string_at(value_ptr.value, 16)
+        _sig, _struc, file_ms, file_ls = struct.unpack("<IIII", raw)
+        return f"{file_ms >> 16}.{file_ms & 0xFFFF}.{file_ls >> 16}.{file_ls & 0xFFFF}"
+    except (OSError, ValueError):
+        return None
 
 
 def verify_unredirected_path(frozen_path: Path, label: str, *, require_file: bool = False) -> tuple[bool, Path | None, str]:

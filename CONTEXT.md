@@ -237,7 +237,7 @@ _Avoid_: 在进程状态未知或未退出时盲写、后台监听同步
 _Avoid_: 在只读阶段关闭进程、状态未知时执行强杀、写完后擅自重启应用
 
 **GitHub Copilot desktop app**
-基于 Tauri + WebView2 的独立 Windows 桌面应用（`github.exe`，Target 标识符 `github-copilot`，实测基线 `v1.5.0`）。因内置 59 套双模式预设目录硬编码于应用包内且无外部自定义主题接口，One-Tone 不修改 `github.exe` 或 WebView2 缓存，而是通过 **Preset-matched theme** 在 Preview 冻结数据路径与 OKLCH 匹配预设，在写操作阶段经 **Managed process shutdown** 与 **Live-process write guard** 离线对 `~/.copilot/data.db` 的 `app_state` 行执行 SQLite 事务内字段级原子更新与回滚（仅管理 `theme-settings-v2` 的 `themeName`、`mode = "system"`、`terminalMode = "system"` 与 `native-first-paint-theme-v1`，保留高对比度、色觉、字体缩放与全部业务表）。不涵盖 GitHub Copilot CLI（可在终端手动切 `/settings theme default`）或 VS Code Copilot Chat 扩展（已由 `vscode` Target 覆盖）。
+基于 Tauri + WebView2 的独立 Windows 桌面应用（`github.exe`，Target 标识符 `github-copilot`，实测基线 `v1.6.0`）。因内置 59 套双模式预设目录硬编码于应用包内且无外部自定义主题接口，One-Tone 不修改 `github.exe` 或 WebView2 缓存，而是通过 **Preset-matched theme** 在 Preview 冻结数据路径与 OKLCH 匹配预设，在写操作阶段经 **Managed process shutdown** 与 **Live-process write guard** 离线对 `~/.copilot/data.db` 的 `app_state` 行执行 SQLite 事务内字段级原子更新与回滚（仅管理 `theme-settings-v2` 的 `themeName`、`mode = "system"`、`terminalMode = "system"` 与 `native-first-paint-theme-v1`，保留高对比度、色觉、字体缩放与全部业务表）。不涵盖 GitHub Copilot CLI（可在终端手动切 `/settings theme default`）或 VS Code Copilot Chat 扩展（已由 `vscode` Target 覆盖）。
 _Avoid_: GitHub Copilot CLI、VS Code Copilot 扩展、修改 `github.exe` 安装包、整库替换 `data.db`
 
 **Chrome desktop browser**
@@ -245,7 +245,7 @@ Windows 版 Google Chrome 桌面浏览器（Target 标识符 `chrome`，实测�
 _Avoid_: MV3 静态双插件、静默安装扩展、修改 Sync 数据库或 `account_values`、按相似应用猜测 Edge/Brave 兼容性
 
 **Chrome theme sync isolation**
-仅针对已启用或已配置 Chrome Sync（或存在 `browser.theme.saved_local_theme`）的 Google Chrome 活跃 Profile，在不修改 `Secure Preferences`、`Sync Data/LevelDB` 与 `account_values`、也不开启“由组织管理”企业策略的前提下，将 `sync.keep_everything_synced` 设为 `false`（若此前开启全量同步则把未显式关闭的其他标准同步数据类型保留为 `true`）、关闭 `sync.themes`（以及存在的 `sync.data_type_status_for_sync_to_signin.themes`）并移除 `browser.theme.saved_local_theme`；使 Chrome 保留书签/密码/扩展等其余同步项的同时不再在启动时用云端旧主题或 `StopSyncing()` 保存的默认主题覆写离线 `Preferences` 改色。未启用 Sync 的纯本地 Profile 保持不创建 `sync` 节点，`Verify` 严格校验隔离状态，`Rollback` 按字段级精确还原。
+仅针对已启用或已配置 Chrome Sync 的 Google Chrome 活跃 Profile，在不修改 `Secure Preferences`、`Sync Data/LevelDB` 与 `account_values`、也不开启“由组织管理”企业策略的前提下，将 `sync.keep_everything_synced` 设为 `false`（若此前开启全量同步则把未显式关闭的其他标准同步数据类型保留为 `true`）、关闭 `sync.themes`（以及存在的 `sync.data_type_status_for_sync_to_signin.themes`）并移除 `browser.theme.saved_local_theme`。清理 `browser.theme.saved_local_theme` 也适用于无需隔离的 Profile。该隔离使 Chrome 保留书签/密码/扩展等其余同步项的同时不再在启动时用云端旧主题或 `StopSyncing()` 保存的默认主题覆写离线 `Preferences` 改色。未启用 Sync 的纯本地 Profile 保持不创建 `sync` 节点，`Verify` 严格校验隔离状态，`Rollback` 按字段级精确还原。
 _Avoid_: 保留 `saved_local_theme` 只关 `sync.themes`、仅离线重置默认主题并保持 `sync.themes = true`、在纯本地 Profile 凭空写入 `sync`、改动 `Secure Preferences`/`account_values`/企业策略
 
 **Standard editor configuration priority**

@@ -1,12 +1,12 @@
 [project]
 name = "zen-computer-marketplace-dev"
-version = "0.1.2"
+version = "0.1.3"
 description = "Development and test harness for the Zen Codex plugin marketplace"
 requires-python = ">=3.11"
 dependencies = []
 
 [dependency-groups]
-dev = ["pytest>=8.0,<9.0"]
+dev = ["pytest>=8.0,<9.0", "tomlkit>=0.13,<1"]
 
 [tool.uv]
 package = false

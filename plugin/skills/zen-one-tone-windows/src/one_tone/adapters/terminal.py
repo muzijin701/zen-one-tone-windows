@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -15,7 +13,7 @@ from ..palette import contrast_ratio, parse_hex_color
 from ..plan import Plan
 from ..field_mappings import TERMINAL_APPEARANCE_FIELDS, terminal_capabilities, terminal_palette_key, terminal_scheme_colors
 from ..storage import atomic_write_text, loads_jsonc, patch_jsonc_object
-from .base import AdapterResult, field_capabilities
+from .base import AdapterResult, field_capabilities, win32_file_version
 
 _SCHEME_NAME = "One Tone"
 _THEME_NAME = "One Tone"
@@ -71,30 +69,6 @@ def _checked_text_color(palette: Mapping[str, str], role: str, background: str) 
     if contrast_ratio(color, background) < 4.5:
         raise ValueError(f"{role} does not meet the required contrast against the Terminal surface")
     return color
-
-
-def _win32_file_version(executable: Path) -> str | None:
-    if not executable.is_file() or not hasattr(ctypes, "windll") or not hasattr(ctypes.windll, "version"):
-        return None
-    try:
-        version_dll = ctypes.windll.version
-        size = version_dll.GetFileVersionInfoSizeW(str(executable), None)
-        if not size:
-            return None
-        buffer = ctypes.create_string_buffer(size)
-        if not version_dll.GetFileVersionInfoW(str(executable), 0, size, buffer):
-            return None
-        value_ptr = ctypes.c_void_p()
-        value_len = ctypes.c_uint()
-        if not version_dll.VerQueryValueW(buffer, "\\", ctypes.byref(value_ptr), ctypes.byref(value_len)):
-            return None
-        if not value_ptr.value or value_len.value < 16:
-            return None
-        raw = ctypes.string_at(value_ptr.value, 16)
-        _sig, _struc, file_ms, file_ls = struct.unpack("<IIII", raw)
-        return f"{file_ms >> 16}.{file_ms & 0xFFFF}.{file_ls >> 16}.{file_ls & 0xFFFF}"
-    except (OSError, ValueError):
-        return None
 
 
 def _psreadline_mode_lines(palette: Mapping[str, str], prediction_color: str, selected_foreground_role: str) -> list[str]:
@@ -329,7 +303,7 @@ class TerminalAdapter:
                     return
                 executable = Path(match[1])
             # Read the executable version resource without launching a Terminal window.
-            version = _win32_file_version(executable) if self._command_runner is subprocess.run else None
+            version = win32_file_version(executable) if self._command_runner is subprocess.run else None
             returncode = 0
             if not version:
                 escaped = str(executable).replace("'", "''")
