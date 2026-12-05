@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-用一个主色（Seed Color）统一你的 Windows 桌面、壁纸和常用软件外观。
+选一个主色，自动统一 Windows 桌面、壁纸和常用软件的配色主题。
 
 - **支持系统**：Windows 10 22H2+（build `>= 19045`）和 Windows 11 22H2+（build `>= 22621`）；Cursor 暂不在主题支持列表中。
 
@@ -38,7 +38,7 @@ Codex 桌面端也可从插件目录添加市场。Antigravity 可运行 `agy pl
 
 ## 使用方法
 
-为避免误改系统外观，该 Skill 设为**仅显式调用**。使用前请在客户端中主动选中它：
+本 Skill 需**显式调用**，使用前请在客户端中主动选中：
 
 - **Codex**：输入 `$` 并选择 `zen-one-tone-windows`
 - **Claude Code**：输入 `/zen-one-tone-windows`（独立安装）或 `/zen-one-tone-windows:zen-one-tone-windows`（插件安装）
@@ -52,16 +52,15 @@ Codex 桌面端也可从插件目录添加市场。Antigravity 可运行 `agy pl
 
 ### 工作流与安全回滚
 
-- **一键同步（`sync '#22C55E'`）**：依次完成 `Preview`（生成 `Plan` 预览，不修改电脑）、自动备份并应用（`Apply`）、只读检查（`Verify`）。
-- **分步操作**：也可以让 Agent 分步运行 `preview`、`apply plan-... --confirm` 和 `verify plan-...`。
-- 如果更新后提示预览已过期，重新预览主色，再应用新的方案。
-- **随时回滚**：每次应用前都会自动保存快照，单个目标失败时自动回滚，不影响其他已完成目标；之后可随时运行 `rollback --latest` 恢复最近一次改动，或按明确的 `Transaction ID` 回滚历史操作。
-- **状态说明**：结果会清晰标明 `ok`（完成）、`partial`（部分字段受版本限制保留原样）、`failed`（失败并已回滚）或 `skipped`（跳过）。
+- **一键同步**：自动生成配色预览、备份原设置并应用主题，完成后校验结果。
+- **分步操作**：也可以先让 Agent 预览配色效果，确认后再应用。
+- **随时回滚**：每次修改前都会自动备份，单个软件失败会自动恢复；随时可让 Agent 回滚到上一次或指定的历史外观。
 
 ## 使用须知
 
 - 先保存工作。应用或回滚主题时，可能关闭 Chrome、MATLAB、GitHub Copilot 桌面端和 DeepSeek Harness 等应用，工具不会替你重开。
 - Windows 可能关闭透明效果以应用主题。字体和无关个人设置会保留，不支持的设置不会修改。
-- [目标矩阵](plugin/skills/zen-one-tone-windows/references/targets.md)列出了支持的应用和限制，包括哪些只能部分应用。
+- [支持的应用与限制](docs/supported-apps.md)列出了全部支持目标、部分支持项和会关闭窗口的应用。
+- 卸载插件前，如希望恢复原有桌面外观，请先让 Agent 运行 `rollback --latest`。
 
 [开发与测试](docs/README.md)

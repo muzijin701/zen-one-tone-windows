@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-Unify your Windows desktop, wallpaper, and everyday app themes around a single Seed Color.
+Pick one accent color to unify your Windows desktop, wallpaper, and everyday app themes.
 
 - **Supported OS**: Windows 10 22H2+ (build `>= 19045`) and Windows 11 22H2+ (build `>= 22621`). Cursor is not supported as a theme target.
 
@@ -38,7 +38,7 @@ After installing or updating, open a new session. When migrating from the old ma
 
 ## How to use
 
-To avoid unintended changes to your desktop, this Skill is **explicit-invocation only**. Select it explicitly before sending your request:
+This Skill requires **explicit invocation**. Select it before sending your request:
 
 - **Codex**: Type `$` and select `zen-one-tone-windows`
 - **Claude Code**: Use `/zen-one-tone-windows` (standalone Skill) or `/zen-one-tone-windows:zen-one-tone-windows` (plugin)
@@ -52,16 +52,15 @@ Use $zen-one-tone-windows to unify my computer theme with green #22C55E.
 
 ### Safe workflow and rollback
 
-- **One-step sync (`sync '#22C55E'`)**: Runs `Preview` (creates a read-only `Plan` without touching your PC), backs up and applies changes (`Apply`), and checks the result (`Verify`).
-- **Step-by-step mode**: You can also run `preview`, `apply plan-... --confirm`, and `verify plan-...` separately.
-- If an update makes your preview expire, preview your seed color again and apply the new plan.
-- **Easy rollback**: Snapshots are saved automatically before each target is modified, and failed targets roll back on their own. You can undo anytime with `rollback --latest` or by specifying a `Transaction ID`.
-- **Result statuses**: Each target reports `ok`, `partial` (some fields kept unchanged due to app version limits), `failed`, or `skipped`.
+- **One-step sync**: Generates a preview, backs up existing settings, applies the theme, and verifies the result.
+- **Step-by-step**: You can also ask the agent to preview the palette first and apply it only after you confirm.
+- **Easy rollback**: Every target is backed up automatically before changes, and any failed target is restored on its own. You can ask the agent to roll back to your previous look anytime.
 
 ## What to know
 
 - Save your work first. Changing or restoring themes can close apps such as Chrome, MATLAB, GitHub Copilot desktop, and DeepSeek Harness. The tool does not reopen them for you.
 - Windows may disable transparency effects to apply the theme. Fonts and unrelated settings are preserved; unsupported settings stay unchanged.
-- Check the [supported apps and their limits](plugin/skills/zen-one-tone-windows/references/targets.md), including where results are partial.
+- Check [supported apps and limits](docs/supported-apps.en.md) for the full target list, partial-support notes, and apps that close before writing.
+- Before uninstalling, run `rollback --latest` via your agent if you want to restore your previous desktop appearance.
 
 [Development and tests](docs/README.md)
