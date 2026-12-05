@@ -54,6 +54,7 @@ Codex 桌面端也可从插件目录添加市场。Antigravity 可运行 `agy pl
 
 - **一键同步（`sync '#22C55E'`）**：依次完成 `Preview`（生成 `Plan` 预览，不修改电脑）、自动备份并应用（`Apply`）、只读检查（`Verify`）。
 - **分步操作**：也可以让 Agent 分步运行 `preview`、`apply plan-... --confirm` 和 `verify plan-...`。
+- 如果更新后提示预览已过期，重新预览主色，再应用新的方案。
 - **随时回滚**：每次应用前都会自动保存快照，单个目标失败时自动回滚，不影响其他已完成目标；之后可随时运行 `rollback --latest` 恢复最近一次改动，或按明确的 `Transaction ID` 回滚历史操作。
 - **状态说明**：结果会清晰标明 `ok`（完成）、`partial`（部分字段受版本限制保留原样）、`failed`（失败并已回滚）或 `skipped`（跳过）。
 

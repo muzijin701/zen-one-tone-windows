@@ -317,6 +317,19 @@ def test_old_v12_plan_is_rejected_for_v13_appearance_policy(tmp_path):
         load_plan("plan-v12-001", tmp_path)
 
 
+def test_old_color_policy_plan_requires_preview_even_with_valid_hash(tmp_path):
+    plan = create_plan("#10B981", ["windows"])
+    path = save_plan(plan, tmp_path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["appearance_policy"]["revision"] = "2026-12-04.v19"
+    payload["appearance_policy"]["palette_algorithm"] = "continuous-srgb-v1"
+    payload["hash"] = compute_plan_hash(payload)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(PlanIntegrityError, match="appearance policy"):
+        load_plan(plan.id, tmp_path)
+
+
 def test_plan_validates_frozen_github_copilot_target_instance(tmp_path):
     missing_plan = create_plan("#22C55E", ["github-copilot"], plan_id="plan-copilot-missing-inst-001")
     save_plan(missing_plan, tmp_path)

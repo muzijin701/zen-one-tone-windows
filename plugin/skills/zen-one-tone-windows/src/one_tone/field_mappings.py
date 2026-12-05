@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from typing import Mapping
 
-from .palette import contrast_ratio, parse_hex_color, readable_color_on
+from .palette import _blend, contrast_ratio, parse_hex_color, readable_color_on
 
 
 @dataclass(frozen=True)
@@ -149,25 +149,74 @@ _INTERACTIVE_BORDER_BACKGROUNDS = {
     "statusBar.focusBorder": ("statusBar.background",),
 }
 
+_DIFF_CHANGE_ROLES = {"inserted": "success", "removed": "error"}
+
+
+def _composite(color: str, base: str) -> str:
+    return _blend(base, color[:7], int(color[-2:], 16) / 255)
+
+
+def _diff_overlay(
+    color: str, background: str, foreground: str, minimum: float, max_alpha: int,
+) -> str | None:
+    for alpha in range(1, max_alpha + 1):
+        overlay = f"{color}{alpha:02X}"
+        composite = _composite(overlay, background)
+        if contrast_ratio(composite, background) >= minimum and contrast_ratio(foreground, composite) >= 7:
+            return overlay
+    return None
+
+
+def _diff_colors(palette: Mapping[str, str]) -> dict[str, str]:
+    surface, foreground = palette["surface"], palette["foreground"]
+    colors = {}
+    for change, role in _DIFF_CHANGE_ROLES.items():
+        line = _diff_overlay(palette[role], surface, foreground, 1.2, 64)
+        if line is None:
+            raise ValueError(f"Diff {change} lines cannot preserve region and text contrast")
+        line_background = _composite(line, surface)
+        word = _diff_overlay(palette[role], line_background, foreground, 1.12, 26)
+        # Explicit transparency overrides the host's default when using a border.
+        colors[f"diffEditor.{change}LineBackground"] = line
+        colors[f"diffEditor.{change}TextBackground"] = word or "#00000000"
+        colors[f"diffEditor.{change}TextBorder"] = "#00000000" if word else readable_color_on(
+            palette[f"{role}_text"], (line_background,), 3,
+        )
+    return colors
+
+
+def vscode_diff_backgrounds(colors: Mapping[str, str]) -> dict[str, str]:
+    surface = colors["editor.background"]
+    backgrounds = {}
+    for change in _DIFF_CHANGE_ROLES:
+        line = f"diffEditor.{change}LineBackground"
+        word = f"diffEditor.{change}TextBackground"
+        backgrounds[line] = _composite(colors[line], surface)
+        backgrounds[word] = _composite(colors[word], backgrounds[line])
+    return backgrounds
+
 
 def vscode_theme_colors(
     palette: Mapping[str, str],
     mode: str,
     baseline: str = "1.140.0",
 ) -> dict[str, str]:
+    statuses = vscode_capabilities(baseline)
+    if not any(status == "supported" for status in statuses.values()):
+        return {}
     contextual = {
         "sidebar_surface": palette["surface_subtle"],
+        "indent_guide": _blend(palette["surface"], palette["border"], 0.55),
         "light_mode_surface": palette["surface"] if mode == "light" else palette["background"],
         "light_mode_foreground": palette["foreground"] if mode == "light" else palette["background_foreground"],
     }
-    statuses = vscode_capabilities(baseline)
-    def composite(color: str) -> str:
-        alpha = int(color[-2:], 16) / 255
-        return "#" + "".join(f"{round(overlay * alpha + base * (1 - alpha)):02X}" for overlay, base in zip(parse_hex_color(color[:7]), parse_hex_color(palette["surface"])))
-
+    diff_colors = _diff_colors(palette)
     colors = {}
     for mapping in VSCODE_FIELD_MAPPINGS:
         if statuses[mapping.field] != "supported":
+            continue
+        if mapping.field in diff_colors:
+            colors[mapping.field] = diff_colors[mapping.field]
             continue
         color = contextual.get(mapping.palette_key, palette.get(mapping.palette_key))
         if mapping.opacity_policy == "semantic-overlay":
@@ -177,7 +226,7 @@ def vscode_theme_colors(
             for endpoint in endpoints:
                 for weight in range(101):
                     candidate = "#" + "".join(f"{round(channel * (1 - weight / 100) + endpoint * weight / 100):02X}" for channel in parse_hex_color(color)) + "40"
-                    background = composite(candidate)
+                    background = _composite(candidate, palette["surface"])
                     if contrast_ratio(background, palette["surface"]) >= 1.2 and contrast_ratio(palette["foreground"], background) >= 7:
                         color = candidate
                         matched = True
@@ -189,12 +238,16 @@ def vscode_theme_colors(
         elif mapping.opacity_policy == "overlay":
             color += "40"
         colors[mapping.field] = color
+    diff_backgrounds = vscode_diff_backgrounds(colors)
+
     def background_color(reference: str) -> str:
+        if reference in diff_backgrounds:
+            return diff_backgrounds[reference]
         color = colors[reference] if reference in colors else contextual.get(reference, palette.get(reference))
         if color is None:
             raise ValueError(f"Unknown background reference: {reference}")
         if len(color) == 9:
-            color = composite(color)
+            color = _composite(color, palette["surface"])
         return color
     for mapping in VSCODE_FIELD_MAPPINGS:
         if mapping.field not in colors:

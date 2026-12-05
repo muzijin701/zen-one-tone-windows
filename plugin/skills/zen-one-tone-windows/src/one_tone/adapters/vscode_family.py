@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from ..editor_instance import EditorSpec
-from ..field_mappings import vscode_capabilities, vscode_theme_colors
+from ..field_mappings import vscode_capabilities, vscode_diff_backgrounds, vscode_theme_colors
+from ..palette import readable_color_on
 from ..plan import Plan
 from ..storage import atomic_write_bytes, atomic_write_text, loads_jsonc, patch_jsonc_object
 from .base import AdapterResult, field_capabilities
@@ -26,6 +27,20 @@ def build_theme_json(plan: Plan, theme_name: str, mode: str | None = None, *, ba
     mode = mode or plan.mode
     palette = plan.palette_for(mode)
     colors = vscode_theme_colors(palette, mode, baseline)
+    if colors:
+        text_backgrounds = (colors["editor.background"], *vscode_diff_backgrounds(colors).values())
+        syntax_roles = (
+            "muted_foreground", "accent_text", "error_text", "success_text", "warning_text",
+            "info_text", "cyan_text", "purple_text",
+        )
+        palette = {
+            **palette,
+            "foreground": colors["editor.foreground"],
+            **{
+                role: readable_color_on(palette[role], text_backgrounds, 4.5)
+                for role in syntax_roles if role in palette
+            },
+        }
     info_text = palette.get("info_text", palette["accent_text"])
     cyan_text = palette.get("cyan_text", palette["accent_text"])
     purple_text = palette.get("purple_text", palette["accent_text"])

@@ -28,7 +28,7 @@ _Avoid_: 把 Accent 直接当作所有背景
 
 **Mode-independent tonal surface**
 
-由 Seed Color 直接派生、与系统浅/深应用模式无关的低饱和中深调表面角色，用于 Windows 壁纸、桌面底色、非活动标题栏和 Antigravity Hub 启动兜底色。它保留主题色相并保证桌面白色图标文字的可读性，同时通过同色系明度错位使非活动标题栏与壁纸和活动标题栏各自保持清晰边界。
+由 Seed Color 直接派生、与系统浅/深应用模式无关的低饱和中深调表面角色，用于 Windows 壁纸、桌面底色、非活动标题栏和 Antigravity Hub 启动兜底色。它保留主题色相并保证桌面白色图标文字的可读性。非活动标题栏比桌面底色暗，且与活动标题栏保持可辨。
 
 _Avoid_: 直接铺满未降饱和的原始 Seed Color、在无后台监听时绑定当前应用模式导致切模式后校验失配
 
@@ -152,7 +152,7 @@ _Avoid_: 提示符、命令输出、ANSI 语义文字
 _Avoid_: 带主题色的所有文字、纯黑兜底
 
 **Prediction foreground**
-专供 Inline prediction 和未选中列表预测使用的可辨识文字角色；它由 Seed Color 派生，可使用受控色相偏移，但必须在实际预测背景上保持可读性，并与 Neutral primary text 保持可验证的感知距离。
+专供 Inline prediction 和未选中列表预测使用的文字角色。它主要靠明暗与 Neutral primary text 区分，在实际背景上保持可读性。Seed Color 提供克制的色调，主色趋近于灰色时，预测文字的色调也趋近于中性。
 _Avoid_: 直接复用 muted_foreground、Terminal foreground 或固定机器颜色
 
 **Accent color**

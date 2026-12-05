@@ -133,14 +133,14 @@ def test_prediction_foreground_is_seed_derived_and_visibly_distinct_across_modes
     assert len(set(predictions)) >= 4
 
 
-def test_prediction_foreground_avoids_semantic_text_hues_when_possible():
+def test_prediction_foreground_avoids_semantic_text_colors():
     for seed in ("#10B981", "#FFD700", "#3B82F6", "#EF4444", "#8B5CF6", "#F97316"):
         for mode in ("light", "dark"):
             palette = generate_palette(seed, mode)
             assert validate_palette(palette, mode=mode) == []
             invalid = dict(palette)
             invalid["prediction_foreground"] = palette["accent_text"]
-            assert any("semantic text hue" in error for error in validate_palette(invalid, mode=mode))
+            assert any("semantic text color" in error for error in validate_palette(invalid, mode=mode))
 
 
 def test_prediction_foreground_is_deterministic_and_stable_for_nearby_seeds():
@@ -150,6 +150,26 @@ def test_prediction_foreground_is_deterministic_and_stable_for_nearby_seeds():
 
     assert first == repeated
     assert _circular_hue_distance(first, nearby) <= 0.04
+
+
+@pytest.mark.parametrize("seed", ("#608000", "#608003", "#6768DD"))
+def test_mid_luminance_button_colors_allow_preview(seed):
+    plan = create_plan(seed, ["windows", "terminal", "chrome"])
+
+    for palette in plan.palettes.values():
+        assert contrast_ratio(palette["accent_foreground"], palette["accent"]) >= 4.5
+        assert contrast_ratio(palette["accent"], palette["surface"]) >= 3
+
+
+def test_neutral_seed_perturbations_keep_prediction_colors_stable():
+    reference = generate_mode_palettes("#808080")
+    assert all(len(set(parse_hex_color(palette["prediction_foreground"]))) == 1 for palette in reference.values())
+    for seed in ("#808081", "#808180", "#818080"):
+        for mode, palette in generate_mode_palettes(seed).items():
+            prediction = palette["prediction_foreground"]
+            assert _oklab_delta_e(reference[mode]["prediction_foreground"], prediction) <= 0.015
+            assert contrast_ratio(prediction, palette["surface"]) >= 4.5
+            assert _oklab_delta_e(prediction, palette["foreground"]) >= 0.20
 
 
 def test_explicit_modes_keep_seed_anchor_and_separate_tonal_surface_roles():
@@ -288,6 +308,19 @@ def test_mode_independent_surfaces_preserve_hue_contrast_and_separation():
 
         assert abs(inactive_l - backdrop_l) >= 0.06
         assert _oklab_delta_e(inactive, shell_accent) >= 0.06
+
+
+def test_inactive_titlebar_stays_darker_when_the_seed_changes_slightly():
+    results = []
+    for seed in ("#385050", "#395050"):
+        wallpaper = mode_independent_surface(seed)
+        accent = _shell_accent(seed)
+        inactive = mode_independent_inactive_titlebar(seed, shell_accent=accent)
+        assert _oklch_components(wallpaper)[0] - _oklch_components(inactive)[0] >= 0.06
+        assert _oklab_delta_e(inactive, accent) >= 0.06
+        assert contrast_ratio(inactive, "#FFFFFF") >= 4.5
+        results.append(inactive)
+    assert _oklab_delta_e(*results) <= 0.025
 
 
 def test_theme_roles_do_not_amplify_neutral_seed_noise():

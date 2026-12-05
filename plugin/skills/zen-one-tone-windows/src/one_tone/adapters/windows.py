@@ -652,7 +652,7 @@ def generate_accent_palette(accent: str) -> bytes:
     """Build Windows 10/11 8-slot AccentPalette in genuine RGB0 order (Light3..Base..Dark3, Extra)."""
     shell_accent = _shell_accent(accent, 3.0)
     base_l, base_c, hue = _oklch_components(shell_accent)
-    dark1 = _shell_accent(_oklch_color(hue, max(0.20, base_l - 0.08), base_c * 0.95), 4.5)
+    dark1 = _shell_accent(_oklch_color(hue, max(0.0, base_l - 0.08), base_c * 0.95), 4.5)
     dark1_l = _oklch_components(dark1)[0]
     colors = [
         _oklch_color(hue, min(0.95, base_l + 0.28), base_c * 0.65),  # Slot 0: Light3
@@ -660,8 +660,8 @@ def generate_accent_palette(accent: str) -> bytes:
         _oklch_color(hue, min(0.88, base_l + 0.11), base_c),         # Slot 2: Light1
         shell_accent,                                                 # Slot 3: Base accent
         dark1,                                                        # Slot 4: Dark1 (>= 4.5:1 on white)
-        _oklch_color(hue, max(0.15, dark1_l - 0.08), base_c * 0.85), # Slot 5: Dark2
-        _oklch_color(hue, max(0.10, dark1_l - 0.16), base_c * 0.72), # Slot 6: Dark3
+        _oklch_color(hue, max(0.0, dark1_l - 0.08), base_c * 0.85), # Slot 5: Dark2
+        _oklch_color(hue, max(0.0, dark1_l - 0.16), base_c * 0.72), # Slot 6: Dark3
         _oklch_color((hue + 0.08) % 1.0, max(0.25, dark1_l), base_c * 0.80),  # Slot 7: Extra
     ]
     return b"".join(bytes((*parse_hex_color(color), 0)) for color in colors)

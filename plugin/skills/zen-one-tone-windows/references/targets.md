@@ -24,7 +24,7 @@ Field inventory `2026-11-29.v7` 与生成器共享显式字段映射，区分 co
 
 公开编辑器清单固定为 [vscode-docs commit 8889b05](https://github.com/microsoft/vscode-docs/blob/8889b0542cb2144fb53f5f53bd19c1395e2d9fa1/api/references/theme-color.md) 的 971 项。与 [1.107.1](https://github.com/microsoft/vscode/tree/1.107.1) / [1.140.0](https://github.com/microsoft/vscode/tree/1.140.0) 源码 registerColor、ANSI 和 contributes.colors 交集分别 901/962 项，排除仅高对比度适用的两项（`contrastBorder`、`contrastActiveBorder`）后生成 899/960 项，包含 `window.activeBorder`、`window.inactiveBorder`、`editor.selectionForeground` 与 `gauge.*`。其余未注册项 unsupported；不写 panel.foreground。
 
-普通正文保持不透明、低色度 Neutral primary text，在实际背景 >=7；其他功能/状态/语义文字 >=4.5。普通相邻区域目标 >=1.2，交互边界 >=3。35 项文档透明约束保留 alpha；查找文字按合成背景检查，Diff/Merge 叠层保留语义与区域区分。实心窗口策略不把叠层机械改为不透明。编辑器 ANSI black/white/brightBlack 保持不同角色。
+普通正文在实际背景达到 `7:1`，其他功能、状态和语义文字达到 `4.5:1`。普通相邻区域目标为 `1.2:1`，交互边界为 `3:1`。35 项文档透明约束保留 alpha，查找与 Diff 文字按合成后的背景检查，Merge 叠层继续区分不同改动。Diff 保留淡红绿行底色，字词填充无法兼顾辨识和可读性时改用细边框。编辑器左栏分别标出新增、修改和删除，当前缩进线比普通缩进线更明显。编辑器 ANSI black、white 和 brightBlack 保持不同角色。
 
 Chrome 的 `Preferences` 键表属于基于 Google Chrome 158 实机采样与 Chromium `ThemeService` 源码核查的 `verified-chrome-preferences-v1` 运行时 schema，而非逐字段可控的公开 24 色静态表（具体浅/深配色由 Material 3 内核基于 `Seed Color` 派生）。GitHub Copilot 桌面端的 `app_state` 键表与 59 套双模式预设目录属于基于 `github.exe` v1.6.0 实机核查的 `github-copilot-app-state-v7` 运行时 schema。Windows AccentPalette/Afterglow 属于核查过的注册表运行时机制，不能称为稳定公开 schema；高对比度读取 [SPI_GETHIGHCONTRAST](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow)。ChatGPT App v1 是已验证运行时 schema，不是公开 API 承诺。
 

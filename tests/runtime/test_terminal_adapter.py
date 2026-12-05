@@ -2,7 +2,6 @@ import json
 import subprocess
 import pytest
 
-import one_tone.palette as palette_module
 from one_tone.adapters.terminal import TerminalAdapter, resolve_default_profile
 from one_tone.palette import contrast_ratio, parse_hex_color
 from one_tone.plan import create_plan
@@ -398,7 +397,7 @@ def test_terminal_adapter_reports_missing_prediction_role_without_writing_profil
     assert "one-tone windows-terminal prediction colors" not in profile_path.read_text(encoding="utf-8")
 
 
-def test_terminal_adapter_reports_no_valid_prediction_candidate_without_writing_profile(tmp_path, monkeypatch):
+def test_terminal_adapter_rejects_unreadable_prediction_without_writing_profile(tmp_path):
     settings_path = tmp_path / "settings.json"
     profile_path = tmp_path / "profile.ps1"
     settings_path.write_text(json.dumps({
@@ -409,9 +408,10 @@ def test_terminal_adapter_reports_no_valid_prediction_candidate_without_writing_
     def runner(command, **kwargs):
         return _psreadline_probe_runner(command, profile_path=profile_path)
 
-    monkeypatch.setattr(palette_module, "_prediction_foreground", lambda *args, **kwargs: None)
     adapter = TerminalAdapter(settings_path, powershell_executable=tmp_path / "pwsh", command_runner=runner)
     plan = create_plan("#10B981", ["terminal"], mode="light")
+    light = plan.palettes["light"]
+    light["prediction_foreground"] = light["surface"]
 
     result = adapter.apply(plan)
 

@@ -5,19 +5,23 @@ from pathlib import Path
 import pytest
 
 from one_tone.adapters.vscode_family import EditorSpec, VSCodeFamilyAdapter, build_theme_json, build_vsix
-from one_tone.palette import contrast_ratio, parse_hex_color
+from one_tone.palette import _oklab_delta_e, contrast_ratio, parse_hex_color
 from one_tone.plan import create_plan
 
 
-@pytest.mark.parametrize("seed", ["#22C55E", "#FFD700", "#7C3AED"])
+@pytest.mark.parametrize("seed", ["#10B981", "#FFD700", "#7C3AED"])
 @pytest.mark.parametrize("mode", ["light", "dark"])
-def test_editor_real_highlight_hover_and_diff_backgrounds(seed, mode):
-    colors = build_theme_json(create_plan(seed, ["vscode"]), "One Tone", mode)["colors"]
-    def composite(color):
+@pytest.mark.parametrize("baseline", ["1.107.1", "1.140.0"])
+def test_editor_real_highlight_hover_and_diff_backgrounds(seed, mode, baseline):
+    theme = build_theme_json(create_plan(seed, ["vscode"]), "One Tone", mode, baseline=baseline)
+    colors = theme["colors"]
+    editor = colors["editor.background"]
+
+    def composite(color, base=editor):
         if len(color) == 7:
             return color
         alpha = int(color[-2:], 16) / 255
-        return "#" + "".join(f"{round(a * alpha + b * (1 - alpha)):02X}" for a, b in zip(parse_hex_color(color[:7]), parse_hex_color(colors["editor.background"])))
+        return "#" + "".join(f"{round(a * alpha + b * (1 - alpha)):02X}" for a, b in zip(parse_hex_color(color[:7]), parse_hex_color(base)))
     for foreground, backgrounds in {
         "button.foreground": ["button.background", "button.hoverBackground"],
         "button.secondaryForeground": ["button.secondaryBackground", "button.secondaryHoverBackground"],
@@ -28,12 +32,34 @@ def test_editor_real_highlight_hover_and_diff_backgrounds(seed, mode):
     }.items():
         for background in backgrounds:
             assert contrast_ratio(colors[foreground], composite(colors[background])) >= 4.5, (foreground, background)
-    added = composite(colors["diffEditor.insertedTextBackground"])
-    removed = composite(colors["diffEditor.removedTextBackground"])
-    assert added != removed
-    for background in (added, removed):
-        assert contrast_ratio(background, colors["editor.background"]) >= 1.2
-        assert contrast_ratio(colors["editor.foreground"], background) >= 7
+    diff_lines = []
+    for change in ("inserted", "removed"):
+        line = composite(colors[f"diffEditor.{change}LineBackground"])
+        diff_lines.append(line)
+        fill = colors[f"diffEditor.{change}TextBackground"]
+        border = colors[f"diffEditor.{change}TextBorder"]
+        stack = composite(fill, line)
+        assert contrast_ratio(line, editor) >= 1.2
+        if stack == line:
+            assert contrast_ratio(composite(border, line), line) >= 3
+        else:
+            assert contrast_ratio(stack, line) >= 1.12
+            assert composite(border, line) == line
+        for background in (line, stack):
+            assert contrast_ratio(colors["editor.foreground"], background) >= 7
+            for color in theme["semanticTokenColors"].values():
+                assert contrast_ratio(color, background) >= 4.5
+            for rule in theme["tokenColors"]:
+                assert contrast_ratio(rule["settings"]["foreground"], background) >= 4.5
+    assert diff_lines[0] != diff_lines[1]
+
+    gutter = colors["editorGutter.background"]
+    markers = [colors[f"editorGutter.{change}Background"] for change in ("added", "modified", "deleted")]
+    assert len(set(markers)) == 3
+    assert all(contrast_ratio(marker, gutter) >= 3 for marker in markers)
+    guide = contrast_ratio(colors["editorIndentGuide.background1"], editor)
+    active_guide = contrast_ratio(colors["editorIndentGuide.activeBackground1"], editor)
+    assert 1 < guide < active_guide < 3
 
 
 @pytest.mark.parametrize("baseline", ["1.107.1", "1.140.0"])
@@ -44,8 +70,10 @@ def test_editor_public_coverage_uses_independent_official_evidence(baseline):
     not_applicable = {"contrastBorder", "contrastActiveBorder"}
     assert set(colors) == set(evidence["registrations"][baseline]) - not_applicable
     assert "panel.foreground" not in colors
+    optional_diff_fills = {"diffEditor.insertedTextBackground", "diffEditor.removedTextBackground"}
     for name in set(evidence["transparent"]) & set(colors):
-        assert len(colors[name]) == 9 and 0 < int(colors[name][-2:], 16) < 255
+        minimum_alpha = 0 if name in optional_diff_fills else 1
+        assert len(colors[name]) == 9 and minimum_alpha <= int(colors[name][-2:], 16) < 255
     assert colors["terminal.ansiBlack"] != colors["terminal.ansiWhite"]
     assert colors["terminal.ansiBrightBlack"] != colors["terminal.ansiWhite"]
 
@@ -266,13 +294,15 @@ def test_editor_theme_uses_contrast_safe_text_for_accented_tokens():
     assert theme["colors"]["textLink.foreground"] == palette["accent_text"]
     assert theme["colors"]["errorForeground"] == palette["error_text"]
     assert theme["semanticHighlighting"] is True
-    assert theme["semanticTokenColors"]["function"] == palette["info_text"]
-    assert theme["semanticTokenColors"]["type"] == palette["cyan_text"]
-    assert theme["semanticTokenColors"]["string"] == palette["success_text"]
-    assert theme["semanticTokenColors"]["keyword"] == palette["accent_text"]
-    assert theme["tokenColors"][1]["settings"]["foreground"] == palette["success_text"]
-    assert theme["tokenColors"][2]["settings"]["foreground"] == palette["accent_text"]
-    assert theme["tokenColors"][3]["settings"]["foreground"] == palette["error_text"]
+    semantic = theme["semanticTokenColors"]
+    for token, role in {"function": "info_text", "type": "cyan_text", "string": "success_text", "keyword": "accent_text"}.items():
+        assert _oklab_delta_e(semantic[token], palette[role]) < 0.08
+    textmate = {
+        scope: rule["settings"]["foreground"] for rule in theme["tokenColors"] for scope in rule["scope"]
+    }
+    assert textmate["string"] == semantic["string"]
+    assert textmate["keyword"] == semantic["keyword"]
+    assert _oklab_delta_e(textmate["invalid"], palette["error_text"]) < 0.08
 
 
 def test_editor_adapter_snapshots_applies_verifies_and_restores(tmp_path):

@@ -262,6 +262,19 @@ def test_windows_accent_palette_is_eight_slot_rgb0_light_to_dark():
     assert relative_luminance(slots[0]) > relative_luminance(slots[3]) > relative_luminance(slots[6])
 
 
+def test_windows_dark_accent_slots_never_lighten_a_near_black_seed():
+    from one_tone.palette import relative_luminance
+
+    for seed in ("#000000", "#000018", "#010101", "#080010", "#101010"):
+        palette = generate_accent_palette(seed)
+        slots = ["#" + palette[index:index + 3].hex().upper() for index in range(0, 28, 4)]
+        assert slots[3] == seed
+        luminances = [relative_luminance(color) for color in slots]
+        assert luminances == sorted(luminances, reverse=True)
+        if seed == "#000000":
+            assert slots[3:] == [seed] * 4
+
+
 def test_windows_apply_keeps_white_shell_glyphs_legible(tmp_path):
     registry = InMemoryRegistryBackend({"CurrentBuild": "26200", "AppsUseLightTheme": 0, "SystemUsesLightTheme": 0})
     adapter = WindowsAdapter(WindowsConfig(tmp_path), registry, InMemoryDesktopBackend())

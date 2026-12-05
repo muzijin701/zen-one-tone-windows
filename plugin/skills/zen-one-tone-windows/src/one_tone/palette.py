@@ -61,11 +61,8 @@ MODE_LIGHT_SURFACE_MAX_LUMINANCE = 0.96
 MODE_DARK_SURFACE_MIN_LUMINANCE = 0.005
 PREDICTION_MIN_CONTRAST = 4.5
 PREDICTION_MIN_DISTANCE = 0.20
-PREDICTION_TARGET_CHROMA = 0.10
 PREDICTION_MAX_CHROMA = 0.14
-PREDICTION_SEMANTIC_HUE_TOLERANCE = 0.04
-PREDICTION_HUE_OFFSETS = (0.5, 1 / 3, 2 / 3, 1 / 6, 5 / 6, 0.0)
-PREDICTION_CHROMA_STEPS = (0.04, 0.06, 0.08, 0.10, 0.12, 0.14)
+PREDICTION_MIN_SEMANTIC_DISTANCE = 0.035
 
 
 def parse_hex_color(value: str) -> tuple[int, int, int]:
@@ -136,6 +133,7 @@ def _oklch_color(hue: float, lightness: float, chroma: float) -> str:
     rgb = linear_rgb(target_chroma)
     if not all(0.0 <= channel <= 1.0 for channel in rgb):
         lower, upper = 0.0, target_chroma
+        rgb = linear_rgb(lower)
         for _ in range(16):
             candidate = (lower + upper) / 2
             candidate_rgb = linear_rgb(candidate)
@@ -263,6 +261,10 @@ def _readable_foreground(
         if min(contrast_ratio(candidate, background) for background in backgrounds) >= minimum_ratio
     ]
     if not valid:
+        # At middle luminance the 1%-99% HLS grid can miss both pass bands.
+        for endpoint in ("#010101", "#FEFEFE"):
+            if all(contrast_ratio(endpoint, background) >= minimum_ratio for background in backgrounds):
+                return endpoint
         return max(candidates, key=lambda candidate: min(contrast_ratio(candidate, background) for background in backgrounds))
     desired_lightness = 0.14 if max(relative_luminance(background) for background in backgrounds) > 0.179 else 0.88
     return min(
@@ -282,85 +284,16 @@ def readable_text(color: str, background: str, minimum_ratio: float = 4.5) -> st
     return result
 
 
-def _prediction_hue(
-    seed_color: str,
-    semantic_colors: tuple[str, ...] = (),
-    mode_pairs: tuple[tuple[str, str], ...] = (),
-) -> float:
-    seed_hue = _oklch_components(seed_color)[2]
-    semantic_hues = tuple(_oklch_components(color)[2] for color in semantic_colors)
-    for offset in PREDICTION_HUE_OFFSETS:
-        hue = (seed_hue + offset) % 1
-        if all(
-            _circular_hue_distance(hue, semantic_hue) >= PREDICTION_SEMANTIC_HUE_TOLERANCE
-            for semantic_hue in semantic_hues
-        ) and all(
-            _prediction_foreground(surface, foreground, hue, semantic_colors, require_semantic_separation=True) is not None
-            for surface, foreground in mode_pairs
-        ):
-            return hue
-    return (seed_hue + PREDICTION_HUE_OFFSETS[0]) % 1
-
-
-def _prediction_foreground(
-    surface: str,
-    foreground: str,
-    prediction_hue: float,
-    semantic_colors: tuple[str, ...] = (),
-    require_semantic_separation: bool = False,
-) -> str | None:
-    desired_lightness = 0.20 if relative_luminance(surface) > 0.179 else 0.72
-    semantic_hues = tuple(_oklch_components(color)[2] for color in semantic_colors)
-
-    for chroma_limit in (PREDICTION_TARGET_CHROMA, PREDICTION_MAX_CHROMA):
-        candidates = []
-        lightness_values = range(8, 56) if relative_luminance(surface) > 0.179 else range(45, 93)
-        for lightness in lightness_values:
-            for chroma in PREDICTION_CHROMA_STEPS:
-                if chroma > chroma_limit:
-                    continue
-                candidate = _oklch_color(prediction_hue, lightness / 100, chroma)
-                _actual_lightness, actual_chroma, actual_hue = _oklch_components(candidate)
-                contrast = contrast_ratio(candidate, surface)
-                distance = _oklab_delta_e(candidate, foreground)
-                semantic_distance = min(
-                    (_circular_hue_distance(actual_hue, semantic_hue) for semantic_hue in semantic_hues),
-                    default=0.5,
-                )
-                if (
-                    candidate not in {"#000000", "#FFFFFF"}
-                    and contrast >= PREDICTION_MIN_CONTRAST
-                    and actual_chroma <= PREDICTION_MAX_CHROMA
-                    and distance >= PREDICTION_MIN_DISTANCE
-                ):
-                    candidates.append((
-                        candidate,
-                        lightness / 100,
-                        actual_chroma,
-                        contrast,
-                        distance,
-                        semantic_distance,
-                    ))
-        if not candidates:
-            continue
-        separated = [
-            candidate for candidate in candidates
-            if candidate[5] >= PREDICTION_SEMANTIC_HUE_TOLERANCE
-        ]
-        if require_semantic_separation and not separated:
-            continue
-        candidates = separated or candidates
-        return max(
-            candidates,
-            key=lambda candidate: (
-                candidate[4],
-                candidate[5],
-                candidate[3] - PREDICTION_MIN_CONTRAST,
-                -abs(candidate[2] - PREDICTION_TARGET_CHROMA),
-                -abs(candidate[1] - desired_lightness),
-            ),
-        )[0]
-    return None
+def _prediction_color(seed_chroma: float, seed_hue: float, surface: str, mode: str) -> str:
+    # Lightness separates prediction from the typed command. The complementary
+    # tint fades to zero with the seed chroma, where hue becomes unstable.
+    hue = (seed_hue + 0.5) % 1
+    tint = min(0.048, _seed_tint(seed_chroma) * 0.28)
+    darken = mode == "light"
+    return _same_hue_readable(
+        hue, 0.49 if darken else 0.655, tint, surface,
+        PREDICTION_MIN_CONTRAST, darken=darken,
+    )
 
 
 def _chromatic_saturation(color: str) -> float:
@@ -526,6 +459,7 @@ def _generate_palette(seed_color: str, mode: str) -> dict[str, str]:
         "surface_raised": surface_raised,
         "foreground": foreground,
         "muted_foreground": muted_foreground,
+        "prediction_foreground": _prediction_color(seed_chroma, hue, surface, mode),
         "accent": accent,
         "accent_text": accent_text,
         "accent_foreground": _readable_foreground((accent,), 4.5),
@@ -566,78 +500,22 @@ def mode_independent_inactive_titlebar(seed_color: str, *, shell_accent: str | N
     backdrop_l, backdrop_c, hue = _oklch_components(backdrop)
     inactive_c = min(0.036, backdrop_c * 0.90)
 
-    def is_valid(candidate: str) -> bool:
-        if candidate.upper() in {"#000000", "#FFFFFF"} or candidate.upper() == backdrop.upper():
-            return False
-        if contrast_ratio(candidate, "#FFFFFF") < 4.5:
-            return False
-        cand_l = _oklch_components(candidate)[0]
-        if abs(cand_l - backdrop_l) < 0.06:
-            return False
-        if shell_accent is not None and _oklab_delta_e(candidate, shell_accent) < 0.06:
-            return False
-        return True
-
-    primary = _oklch_color(hue, max(0.28, backdrop_l - 0.08), inactive_c)
-    if is_valid(primary):
-        return primary
-
-    fallback_lightnesses = (
-        max(0.24, backdrop_l - 0.12),
-        min(0.54, backdrop_l + 0.08),
-        max(0.20, backdrop_l - 0.16),
-        min(0.56, backdrop_l + 0.11),
-    )
-    candidates = [_oklch_color(hue, target_l, inactive_c) for target_l in fallback_lightnesses]
-    valid = [candidate for candidate in candidates if is_valid(candidate)]
-    pool = valid or [
-        candidate for candidate in candidates
-        if candidate.upper() not in {"#000000", "#FFFFFF"} and candidate.upper() != backdrop.upper()
-    ]
-    if shell_accent is not None:
-        return max(
-            pool,
-            key=lambda candidate: (
-                _oklab_delta_e(candidate, shell_accent),
-                abs(_oklch_components(candidate)[0] - backdrop_l),
-            ),
-        )
-    return max(pool, key=lambda candidate: abs(_oklch_components(candidate)[0] - backdrop_l))
+    preferred = backdrop_l - 0.08
+    for step in range(round(preferred * 200), 0, -1):
+        candidate = _oklch_color(hue, step / 200, inactive_c)
+        if (
+            candidate != "#000000"
+            and backdrop_l - _oklch_components(candidate)[0] >= 0.06
+            and contrast_ratio(candidate, "#FFFFFF") >= 4.5
+            and (shell_accent is None or _oklab_delta_e(candidate, shell_accent) >= 0.06)
+        ):
+            return candidate
+    raise ValueError("No darker tonal surface satisfies the inactive title bar contrast")
 
 
 def generate_mode_palettes(seed_color: str) -> dict[str, dict[str, str]]:
-    """Generate and validate explicit Light and Dark palettes in one shared pass."""
-    palettes = {
-        candidate_mode: _generate_palette(seed_color, candidate_mode)
-        for candidate_mode in ("light", "dark")
-    }
-    semantic_colors = tuple(
-        dict.fromkeys(
-            color
-            for candidate_palette in palettes.values()
-            for role in ("accent_text", "error_text", "warning_text", "success_text")
-            for color in (candidate_palette[role],)
-        )
-    )
-    prediction_hue = _prediction_hue(
-        seed_color,
-        semantic_colors,
-        tuple((candidate_palette["surface"], candidate_palette["foreground"]) for candidate_palette in palettes.values()),
-    )
-    for candidate_mode, palette in palettes.items():
-        mode_semantic_colors = tuple(palette[key] for key in ("accent_text", "error_text", "warning_text", "success_text"))
-        prediction_foreground = _prediction_foreground(
-            palette["surface"],
-            palette["foreground"],
-            prediction_hue,
-            mode_semantic_colors,
-        )
-        if prediction_foreground is not None:
-            palette["prediction_foreground"] = prediction_foreground
-        errors = validate_palette(palette, mode=candidate_mode)
-        if errors:
-            raise ValueError("Generated palette failed validation: " + "; ".join(errors))
-    return palettes
+    """Generate and validate explicit Light and Dark palettes."""
+    return {mode: _generate_palette(seed_color, mode) for mode in ("light", "dark")}
 
 
 def generate_palette(seed_color: str, mode: str = "dark") -> dict[str, str]:
@@ -707,7 +585,7 @@ def validate_palette(palette: Mapping[str, str], *, mode: str | None = None) -> 
                 if ratio < minimum_ratio:
                     errors.append(f"separation: {foreground}/{background} is {ratio:.2f}:1, required >= {minimum_ratio:g}:1")
     if "prediction_foreground" in palette and "foreground" in palette:
-        if "prediction_foreground" not in invalid_keys:
+        if not {"prediction_foreground", "foreground"} & invalid_keys:
             distance = _oklab_delta_e(palette["prediction_foreground"], palette["foreground"])
             if distance < PREDICTION_MIN_DISTANCE:
                 errors.append(
@@ -717,15 +595,13 @@ def validate_palette(palette: Mapping[str, str], *, mode: str | None = None) -> 
             if _oklch_components(palette["prediction_foreground"])[1] > PREDICTION_MAX_CHROMA:
                 errors.append(f"prediction: prediction_foreground chroma exceeds {PREDICTION_MAX_CHROMA:.2f}")
             semantic_roles = ("accent_text", "error_text", "warning_text", "success_text")
-            semantic_hues = tuple(
-                _oklch_components(palette[role])[2]
+            semantic_distances = (
+                _oklab_delta_e(palette["prediction_foreground"], palette[role])
                 for role in semantic_roles
                 if role in palette and role not in invalid_keys
             )
-            if semantic_hues:
-                prediction_hue = _oklch_components(palette["prediction_foreground"])[2]
-                if min(_circular_hue_distance(prediction_hue, hue) for hue in semantic_hues) < PREDICTION_SEMANTIC_HUE_TOLERANCE:
-                    errors.append("prediction: prediction_foreground is too close to a semantic text hue")
+            if min(semantic_distances, default=1) < PREDICTION_MIN_SEMANTIC_DISTANCE:
+                errors.append("prediction: prediction_foreground is too close to a semantic text color")
     return errors
 
 

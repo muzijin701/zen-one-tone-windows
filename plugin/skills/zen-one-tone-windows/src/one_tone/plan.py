@@ -25,8 +25,8 @@ from .editor_instance import validate_editor_instance
 from .storage import atomic_write_text, validate_safe_component
 
 APPEARANCE_POLICY = {
-    "revision": "2026-12-04.v19",
-    "palette_algorithm": "continuous-srgb-v1",
+    "revision": "2026-12-05.v20",
+    "palette_algorithm": "continuous-srgb-v2",
     "windows.EnableTransparency": 0,
     "windows.taskbar_custom_mode": "shell_dark_preserve_app_mode",
     "windows.single_value_surfaces": "mode_independent_seed_derived_with_idesktopwallpaper",
