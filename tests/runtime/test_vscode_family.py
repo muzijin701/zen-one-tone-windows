@@ -81,7 +81,9 @@ def test_editor_public_coverage_uses_independent_official_evidence(baseline):
 def test_editor_verify_detects_non_frame_theme_and_token_tampering(tmp_path):
     settings = tmp_path / "settings.json"
     settings.write_text('{}', encoding="utf-8")
-    spec = _editor_spec("vscode", "code", settings, tmp_path / "extensions")
+    launcher = tmp_path / "code.cmd"
+    launcher.write_text("@echo off\n", encoding="utf-8")
+    spec = _editor_spec("vscode", launcher, settings, tmp_path / "extensions")
     plan = create_plan("#22C55E", ["vscode"])
     def install(command, **kwargs):
         with zipfile.ZipFile(command[2]) as archive:
@@ -308,7 +310,9 @@ def test_editor_theme_uses_contrast_safe_text_for_accented_tokens():
 def test_editor_adapter_snapshots_applies_verifies_and_restores(tmp_path):
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps({"workbench.colorTheme": "Default Dark+", "window.autoDetectColorScheme": False}), encoding="utf-8")
-    spec = _editor_spec("trae", "trae", settings, tmp_path / "extensions", ai_panel_supported=False)
+    launcher = tmp_path / "trae.cmd"
+    launcher.write_text("@echo off\n", encoding="utf-8")
+    spec = _editor_spec("trae", launcher, settings, tmp_path / "extensions", ai_panel_supported=False)
     def command_runner(command, **kwargs):
         _write_valid_extension(spec)
         return subprocess.CompletedProcess(command, 0)
@@ -518,7 +522,9 @@ def test_vscode_reads_jsonc_reports_ok_on_verify_and_includes_expanded_token_col
         '}\n',
         encoding="utf-8",
     )
-    spec = _editor_spec("vscode", "code", settings, tmp_path / "extensions")
+    launcher = tmp_path / "code.cmd"
+    launcher.write_text("@echo off\n", encoding="utf-8")
+    spec = _editor_spec("vscode", launcher, settings, tmp_path / "extensions")
 
     def command_runner(command, **kwargs):
         _write_valid_extension(spec)
