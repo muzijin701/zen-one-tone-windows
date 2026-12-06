@@ -2,16 +2,16 @@
 
 [简体中文](CHANGELOG.md)
 
-## [Unreleased]
+## v0.2.1 (2026-12-06)
 
 ### Documentation
 
-- Added the MIT License and bilingual changelogs, paired the core documentation in both languages, and consolidated domain terms in `GLOSSARY.en.md`.
-- Updated navigation for supported apps and the warning about closing apps before writes. Streamlined the agent collaboration guide.
+- Added the MIT License and bilingual changelogs, paired core and historical documentation in both languages, and consolidated domain terms in `GLOSSARY.en.md`.
+- Updated navigation for supported apps and the warning about closing apps (including DeepSeek Harness) before writes. Streamlined the agent collaboration guide.
 
 ### Development and distribution
 
-- Completed the bilingual plugin metadata and prompt suggestions and corrected the root development project name.
+- Completed the bilingual plugin metadata and array-style prompt suggestions, removed personal email metadata, and corrected the root development project name.
 - Added documentation link and version checks, Windows CI, and a tag-triggered workflow that builds release notes from both changelogs.
 
 ## v0.2.0 (2026-12-05)

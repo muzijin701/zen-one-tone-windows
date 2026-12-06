@@ -1,6 +1,6 @@
 [project]
 name = "zen-one-tone-windows-dev"
-version = "0.2.0"
+version = "0.2.1"
 description = "Development and test harness for zen-one-tone-windows"
 requires-python = ">=3.11"
 dependencies = []
