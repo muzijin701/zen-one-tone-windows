@@ -63,4 +63,4 @@ Codex 桌面端也可从插件目录添加市场。Antigravity 可运行 `agy pl
 - [支持的应用与限制](docs/supported-apps.md)列出了全部支持目标、部分支持项和会关闭窗口的应用。
 - 卸载插件前，如希望恢复原有桌面外观，请先让 Agent 运行 `rollback --latest`。
 
-[开发与测试](docs/README.md)
+[开发与测试](docs/README.md) · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE)

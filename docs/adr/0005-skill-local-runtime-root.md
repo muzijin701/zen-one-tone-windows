@@ -1,31 +1,33 @@
-# ADR 0005: Skill-local runtime root
+# ADR 0005：Skill 本地运行时根目录
 
-## Status
+[English](0005-skill-local-runtime-root.en.md)
 
-Accepted — 2026-07-25
+## 状态
 
-## Context
+已接受 — 2026-07-25
 
-The CLI previously defaulted to a relative `.one-tone` path. Because relative paths follow the process current working directory, an Agent could create separate Plans, Transactions, wallpapers and theme artifacts in unrelated directories.
+## 背景
 
-The user wants the generated runtime data to stay beside the installed Skill package, where the Skill and its generated artifacts are easy to inspect together.
+CLI 此前默认使用相对路径 `.one-tone`。由于相对路径跟随进程当前工作目录，Agent 可能会在毫不相干的目录中各自创建独立的 Plan、Transaction、壁纸与主题产物。
 
-## Decision
+用户希望生成的运行时数据保存在已安装 Skill package 的同级位置，便于将 Skill 与其生成产物放在一起检查。
 
-The default runtime root is the Skill-local runtime root: the directory containing the installed Skill package. The default `.one-tone` directory is resolved from the runtime module location and not from the current working directory, repository root, drive letter or Agent-specific path.
+## 决策
 
-The root contains the existing `plans`, `transactions` and `state` subdirectories plus Target-specific generated artifacts. Tests and explicit advanced invocations may provide a temporary or alternate runtime root.
+默认运行时根目录为 Skill-local runtime root，即包含已安装 Skill package 的目录。默认的 `.one-tone` 目录依据运行时模块所在位置解析，而非当前工作目录、仓库根目录、固定盘符或特定 Agent 路径。
 
-## Consequences
+该目录包含既有的 `plans`、`transactions` 与 `state` 子目录，以及各 Target 生成的专属产物。测试与显式的高级调用可传入临时或替代的运行时根目录。
 
-- Running the CLI from different directories uses the same `.one-tone` store for the same Skill installation.
-- The runtime must derive its location from package/module resources, so the implementation remains portable across installations.
-- Skill updates or replacement may affect colocated runtime data; rollback and persistence metadata must remain valid across normal package updates or provide a documented migration boundary.
-- Test fixtures must always override the runtime root rather than writing into the installed Skill directory.
+## 影响
 
-## Rejected Alternatives
+- 在不同目录运行 CLI 时，同一份 Skill 安装共用同一个 `.one-tone` 存储目录。
+- 运行时必须从包/模块资源推导自身位置，从而保持实现跨安装路径的可移植性。
+- Skill 更新或替换可能影响同处存放的运行时数据；回滚与持久化元数据必须在常规包更新间保持有效，或提供有文档说明的迁移边界。
+- 测试夹具必须始终覆盖运行时根目录，不得写入已安装的 Skill 目录。
 
-- A relative `.one-tone` directory under the current working directory: rejected because Agents can scatter state across repositories and terminals.
-- A repository-root directory: rejected because the Skill must not depend on a checkout or development workspace.
-- A hard-coded absolute path: rejected because Skill installations can live on different drives and in different package managers.
-- A user-profile-only default: rejected for this product decision because the user explicitly wants artifacts colocated with the installed Skill root.
+## 否决方案
+
+- 使用当前工作目录下的相对 `.one-tone` 目录：否决，因为 Agent 会将状态分散到各个仓库和终端目录中。
+- 使用仓库根目录：否决，因为 Skill 不能依赖代码检出或开发工作区。
+- 硬编码绝对路径：否决，因为 Skill 安装可能位于不同盘符和不同包管理器下。
+- 仅默认放在用户配置目录下：在本产品决策中否决，因为用户明确要求产物与已安装 Skill 根目录同处存放。

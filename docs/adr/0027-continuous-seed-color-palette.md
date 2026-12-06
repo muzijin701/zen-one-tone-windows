@@ -1,5 +1,7 @@
 # ADR 0027：所有 sRGB 主色使用同一套连续配色规则
 
+[English](0027-continuous-seed-color-palette.en.md)
+
 ## Status
 
 已接受（2026-12-04）。已在本地实现；真实应用渲染验收仍待完成。本决策保留 [ADR 0004](0004-appearance-safe-palette.md) 的可读性和低彩度表面约束、[ADR 0006](0006-mode-coherence-and-system-following.md) 的浅深共享主色身份，修订 [ADR 0021](0021-github-copilot-desktop-preset-matched-target.md) 的预设选取策略，以及 [ADR 0010](0010-evidence-backed-appearance-policy.md) 对本次升级前历史快照的兼容承诺。宿主配置、版本检查与写入防护不因此改变。

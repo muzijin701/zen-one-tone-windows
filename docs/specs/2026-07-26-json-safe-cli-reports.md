@@ -1,5 +1,7 @@
 # Apply/Verify JSON 报告安全化开发说明
 
+[English](2026-07-26-json-safe-cli-reports.en.md)
+
 ## Problem Statement
 
 Windows Target 的 `AccentPalette` 是二进制值。Apply 和 Verify 将包含该值的 Field inventory 放入机器可读 JSON 报告时，CLI 输出边界直接调用 JSON 序列化器，导致 `TypeError: Object of type bytes is not JSON serializable`。

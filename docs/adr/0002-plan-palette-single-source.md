@@ -1,3 +1,5 @@
-# Plan uses one canonical Mode Palette set
+# Plan 使用唯一规范的 Mode Palette 集合
 
-The Plan will persist exactly one `palettes` mapping containing `light` and `dark` Palettes; the top-level `mode` is only the selected/default lookup Mode. Direct `Plan.palette` access and the legacy persisted `palette` field are removed, and old single-Palette Plans are rejected so Apply cannot guess a missing Mode. Adapters read through `palette_for(mode)`, with single-Mode outputs using the selected Mode and paired artifacts choosing both explicitly. This keeps the Plan hash and Apply contract tied to one Palette source without adding a new Palette value object or changing Adapter seams.
+[English](0002-plan-palette-single-source.en.md)
+
+Plan 只持久化一个包含 `light` 与 `dark` 两套 Palette 的 `palettes` 映射；顶层 `mode` 仅作为选定或默认查询的 Mode。移除直接访问 `Plan.palette` 以及旧版持久化的 `palette` 字段，并拒绝旧版单 Palette Plan，以免 Apply 在缺少另一模式时进行猜测。各 Adapter 通过 `palette_for(mode)` 读取色板：单 Mode 输出使用选定 Mode，成对产物则显式选取两种 Mode。这使 Plan Hash 与 Apply 契约绑定到单一 Palette 来源，而无需引入新的 Palette 值对象或改动 Adapter 接缝。

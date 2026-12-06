@@ -1,5 +1,7 @@
 # 项目瘦身开发说明
 
+[English](2026-07-26-project-slimming.en.md)
+
 ## Problem Statement
 
 当前项目已经完成 6 个 Target 和 `Preview → Apply → Verify → Rollback` 安全流程，但内部仍有几类维护负担：

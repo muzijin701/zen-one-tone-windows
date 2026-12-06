@@ -1,17 +1,16 @@
-# Triage Labels
+# Triage 标签
 
-Use these canonical triage state roles and GitHub label strings:
+[English](triage-labels.en.md)
 
-| Role | GitHub label | Meaning |
-| --- | --- | --- |
-| needs-triage | needs-triage | Maintainer needs to evaluate the issue |
-| needs-info | needs-info | Waiting on the reporter for more information |
-| ready-for-agent | ready-for-agent | Fully specified and ready for an agent |
-| ready-for-human | ready-for-human | Requires human implementation |
-| wontfix | wontfix | Will not be actioned |
+`muzijin701/zen-one-tone-windows` 使用以下五个 GitHub 状态标签。
 
-When a skill mentions a triage role, use the corresponding label string from this table.
+| 标签 | 含义 |
+| --- | --- |
+| `needs-triage` | 待维护者判断 |
+| `needs-info` | 等待报告者补充信息 |
+| `ready-for-agent` | 规格完整，可交给 Agent |
+| `ready-for-human` | 需要人工实现 |
+| `wontfix` | 决定不处理 |
 
-Category roles use the existing bug and enhancement labels. Each triaged issue carries exactly one category role and one state role; other labels may remain.
-
-When changing state, remove the previous state label and add the selected state label, preserving category and unrelated labels. If an issue already has conflicting state roles, report the conflict and ask the maintainer before updating it.
+- 已分流的 Issue 保留一个状态标签和一个类别标签（`bug` 或 `enhancement`）。
+- 更新状态时替换原状态标签，保留类别和其他无关标签。遇到冲突状态时报告给维护者并确认后再更新。见 [Issue 规则](issue-tracker.md)。

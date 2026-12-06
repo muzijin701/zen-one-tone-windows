@@ -63,4 +63,4 @@ Use $zen-one-tone-windows to unify my computer theme with green #22C55E.
 - Check [supported apps and limits](docs/supported-apps.en.md) for the full target list, partial-support notes, and apps that close before writing.
 - Before uninstalling, run `rollback --latest` via your agent if you want to restore your previous desktop appearance.
 
-[Development and tests](docs/README.md)
+[Development and tests](docs/README.en.md) · [Changelog](CHANGELOG.en.md) · [MIT License](LICENSE)

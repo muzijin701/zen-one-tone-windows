@@ -1,21 +1,23 @@
-# ADR 0012: Single-plugin package layout
+# ADR 0012：单插件包目录布局
 
-## Status
+[English](0012-single-plugin-package-layout.en.md)
 
-Accepted (2026-11-18). [ADR 0023](0023-centralize-plugin-distribution.md) updates Marketplace ownership while retaining the package boundary.
+## 状态
 
-## Context
+已接受（2026-11-18）。[ADR 0023](0023-centralize-plugin-distribution.md) 更新了 Marketplace 归属，同时保留此包边界。
 
-[ADR 0011](0011-single-plugin-antigravity-and-standard-editor-paths.md) narrowed the repository to One-Tone. The source tree and test hierarchy still mirror the former multi-plugin catalog. Codex supports a repository-root Plugin, but installing it also copies repository files into the cache. [Codex packaging documentation](https://developers.openai.com/plugins/build/plugins#how-local-marketplaces-work)
+## 背景
 
-## Decision
+[ADR 0011](0011-single-plugin-antigravity-and-standard-editor-paths.md) 将仓库收束为仅含 One-Tone，但源码目录树与测试层级仍沿用早期的多插件目录结构。Codex 虽然支持以仓库根目录作为 Plugin，但安装时会把仓库开发文件一并复制进缓存。[Codex 打包文档](https://developers.openai.com/plugins/build/plugins#how-local-marketplaces-work)
 
-Use `plugin/` as the root of the sole Plugin and `plugin/skills/zen-one-tone-windows/` as the self-contained Skill package. The root Marketplace points at `plugin/`. Use the same Skill package for Codex and standalone Skill installation. Keep repository documentation and the test harness outside the Plugin package. Revisit a multi-plugin layout if a second independently installable Plugin is needed.
+## 决策
 
-Keep distribution checks directly under `tests/` and runtime checks under `tests/runtime/`.
+使用 `plugin/` 作为唯一 Plugin 的根目录，使用 `plugin/skills/zen-one-tone-windows/` 作为自包含的 Skill package。根目录 Marketplace 指向 `plugin/`。Codex 与独立 Skill 安装共用同一个 Skill package。仓库文档与测试套件保留在 Plugin 包之外。若未来需要第二个可独立安装的 Plugin，再重新评估多插件布局。
 
-## Consequences
+分发校验放在 `tests/` 根目录，运行时测试放在 `tests/runtime/`。
 
-Preserve the Marketplace, Plugin and Skill names and the Skill path relative to the Plugin root. The [Skill-local runtime root](0005-skill-local-runtime-root.md) remains the persistence boundary for Plans, Transactions and Rollback. The July 26 slimming spec recorded the directory constraints for that cleanup. This ADR governs the new directory layout.
+## 影响
 
-The layout migration covers repository files only.
+保留 Marketplace、Plugin 与 Skill 名称，以及 Skill 相对 Plugin 根目录的路径。[Skill-local runtime root](0005-skill-local-runtime-root.md) 继续作为 Plan、Transaction 与 Rollback 的持久化边界。7 月 26 日的精简规格记录了那次清理的目录约束，本 ADR 规范新的目录布局。
+
+本次布局迁移仅涉及仓库文件。

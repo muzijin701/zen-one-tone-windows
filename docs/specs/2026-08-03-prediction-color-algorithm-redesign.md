@@ -1,5 +1,7 @@
 # 预测文字颜色算法重设计
 
+[English](2026-08-03-prediction-color-algorithm-redesign.en.md)
+
 ## Problem Statement
 
 Windows Terminal 中，PowerShell/PSReadLine 的行内预测和列表预测已经进入现有 Profile 集成，但真实浅色主题截图表明预测文字仍然难以与用户已经输入的命令区分。

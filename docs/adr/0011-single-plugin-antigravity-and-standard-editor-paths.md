@@ -1,25 +1,27 @@
-# ADR 0011: Single-plugin focus, Antigravity targets, Dark default Terminal, and standard C-drive editor priority
+# ADR 0011：聚焦单一插件、新增 Antigravity 目标、终端默认深色与 C 盘标准编辑器路径优先
 
-## Status
+[English](0011-single-plugin-antigravity-and-standard-editor-paths.en.md)
 
-Accepted — 2026-11-12; supersedes [ADR 0007](0007-workstation-plugin-boundaries.md) and extends [ADR 0004](0004-appearance-safe-palette.md), [ADR 0006](0006-mode-coherence-and-system-following.md), and [ADR 0010](0010-evidence-backed-appearance-policy.md).
+## 状态
 
-## Context
+已接受 — 2026-11-12；取代 [ADR 0007](0007-workstation-plugin-boundaries.md)，并扩展 [ADR 0004](0004-appearance-safe-palette.md)、[ADR 0006](0006-mode-coherence-and-system-following.md) 与 [ADR 0010](0010-evidence-backed-appearance-policy.md)。
 
-1. The repository previously included two auxiliary workstation plugins (`zen-desktop-zero` and `zen-scoop-toolchain`) alongside `zen-one-tone-windows`. The user decided to focus the repository solely on `zen-one-tone-windows` and completely remove the other two plugins.
-2. In `palette.py`, capping Light/Dark OKLCH surface lightness delta at `0.35` forced Light mode surfaces down to `L ≈ 0.686` (a muted mid-gray), while `accent_text` fell back to a hardcoded blue hue (`0.58`) when derived from neutral foreground.
-3. Windows Terminal previously used paired `light`/`dark` theme selection; the user requires Windows Terminal to default to `One Tone Dark` across `theme`, `window.applicationTheme`, `defaults.colorScheme`, all profile `colorScheme` entries, `unfocusedAppearance.colorScheme`, and `WT_SESSION` PSReadLine predictions while keeping `One Tone Light` and `One Tone Dark` registered.
-4. The user works with Google Antigravity 2.0 (`antigravity`) and Antigravity IDE (`antigravity-ide`), and wants VS Code, TRAE, and Antigravity IDE to prioritize the standard C-drive configuration paths (`%APPDATA%\<Editor>\User\settings.json` and `~/.<editor>/extensions`) even when installed via Scoop, without modifying Scoop's installation layout.
-5. In the Skill workflow, interactive selection should use the Agent's structured question popup (`ask_question`) only at the Skill level when user choice is needed, and the CLI should provide a single-step `one-tone sync <seed_color>` command (`Preview → Apply → Verify`) plus `one-tone rollback` defaulting to the latest transaction.
+## 背景
 
-## Decision
+1. 仓库此前除 `zen-one-tone-windows` 外，还包含两个辅助工作站插件（`zen-desktop-zero` 与 `zen-scoop-toolchain`）。用户决定将仓库完全聚焦于 `zen-one-tone-windows`，彻底移除其余两个插件。
+2. 在 `palette.py` 中，将浅/深 OKLCH 表面明度差上限设为 `0.35`，迫使浅色模式表面压暗至 `L ≈ 0.686`（沉闷的中灰），而 `accent_text` 从中性前景派生时会回退到硬编码的蓝色色相（`0.58`）。
+3. Windows Terminal 此前使用成对的 `light`/`dark` 主题选择；用户要求 Windows Terminal 在 `theme`、`window.applicationTheme`、`defaults.colorScheme`、所有 profile 的 `colorScheme`、`unfocusedAppearance.colorScheme` 与 `WT_SESSION` PSReadLine 预测中默认使用 `One Tone Dark`，同时继续注册 `One Tone Light` 与 `One Tone Dark`。
+4. 用户同时使用 Google Antigravity 2.0（`antigravity`）与 Antigravity IDE（`antigravity-ide`），并希望 VS Code、TRAE 与 Antigravity IDE 即便通过 Scoop 安装，也优先使用 C 盘标准配置路径（`%APPDATA%\<Editor>\User\settings.json` 与 `~/.<editor>/extensions`），且不改动 Scoop 的安装布局。
+5. 在 Skill 工作流中，仅在 Skill 层需要用户选择时使用 Agent 的结构化提问弹窗（`ask_question`），而 CLI 应提供单步命令 `one-tone sync <seed_color>`（`Preview → Apply → Verify`）以及默认回滚最近事务的 `one-tone rollback`。
 
-1. **Single Plugin**: Remove `zen-desktop-zero` and `zen-scoop-toolchain` from `plugins/`, `tests/`, `docs/`, and `.agents/plugins/marketplace.json`. Keep only `zen-one-tone-windows`.
-2. **OKLCH Palette Refinement**: Raise `MODE_TONAL_LIGHTNESS_DELTA` to `0.75` and `MODE_LIGHT_SURFACE_MAX_LUMINANCE` to `0.96` so Light mode uses clean bright tonal surfaces (`L ≈ 0.82..0.97`) and Dark mode uses deep layered surfaces (`L ≈ 0.17..0.34`). Derive `accent_text` from the Seed Color's OKLCH hue (and semantic `error_text`, `warning_text`, `success_text` from fixed OKLCH hues with controlled chroma) while guaranteeing `>= 4.5:1` contrast on `surface` and `>= 7:1` neutral `foreground` contrast.
-3. **Windows Terminal Default Dark Theme**: Set Windows Terminal's active `theme` to `"One Tone Dark"` (or `"dark"` on `< 1.17`), `window.applicationTheme` to `"dark"`, and `colorScheme` to `"One Tone Dark"` across `defaults`, all profiles, and `unfocusedAppearance`, while continuing to write both `One Tone Light` and `One Tone Dark` into `schemes` and `themes`.
-4. **New Targets (`antigravity` and `antigravity-ide`)**:
-   - `antigravity`: Manage `~/.gemini/config/config.json` (`userSettings.themeMode = "THEME_MODE_INHERIT"`, `customThemeSeedsLight`, `customThemeSeedsDark` with all 5 seed keys) and `%APPDATA%\Antigravity\app_storage.json` (`hubSurfaceBackgroundColor`).
-   - `antigravity-ide`: Reuse `VSCodeFamilyAdapter` with standard paths `%APPDATA%\Antigravity IDE\User\settings.json` and `~/.antigravity-ide/extensions`.
-5. **Standard C-Drive Priority with Portable Mirror**: `resolve_editor_spec` ranks `standard` C-drive paths above `portable` and `launcher` paths, passes `--user-data-dir` and `--extensions-dir` explicitly when running editor CLI commands, and records any existing portable/launcher directories in `mirror_targets` so `VSCodeFamilyAdapter` snapshots, applies, verifies, and rolls back both the standard C-drive directory and any existing portable `data/` directory.
-6. **Expanded Field Coverage & Version Fallback**: Add `accentSource = "custom"` to ChatGPT App themes, `AccentColorInactive` and `Control Panel\Colors\Background` to Windows, and `window.activeBorder`, `window.inactiveBorder`, `editor.selectionForeground`, and `gauge.*` to VS Code family themes. Support verified Workbench baselines `1.107.0`, `1.107.1`, `1.140.0`, and `1.145.3`, and map other valid semver versions in `package.json` to the closest verified baseline instead of skipping.
-7. **Streamlined Skill & CLI Workflow**: Add `one-tone sync` and `one-tone rollback [--latest]` to the CLI while keeping `preview`, `apply`, `verify`, and `rollback <transaction_id>` intact. Keep popup selection strictly at the Agent Skill layer.
+## 决策
+
+1. **单一插件**：从 `plugins/`、`tests/`、`docs/` 与 `.agents/plugins/marketplace.json` 中移除 `zen-desktop-zero` 与 `zen-scoop-toolchain`，仅保留 `zen-one-tone-windows`。
+2. **OKLCH 色板细化**：将 `MODE_TONAL_LIGHTNESS_DELTA` 提高至 `0.75`，`MODE_LIGHT_SURFACE_MAX_LUMINANCE` 提高至 `0.96`，使浅色模式采用清爽明亮的色调表面（`L ≈ 0.82..0.97`），深色模式采用沉稳分层的深色表面（`L ≈ 0.17..0.34`）。从 Seed Color 的 OKLCH 色相派生 `accent_text`（并从固定 OKLCH 色相与受控彩度派生语义色 `error_text`、`warning_text`、`success_text`），同时确保在 `surface` 上达到 `>= 4.5:1` 对比度且中性 `foreground` 达到 `>= 7:1` 对比度。
+3. **Windows Terminal 默认深色主题**：将 Windows Terminal 的当前 `theme` 设为 `"One Tone Dark"`（`< 1.17` 版本设为 `"dark"`），`window.applicationTheme` 设为 `"dark"`，并在 `defaults`、全部 profile 与 `unfocusedAppearance` 中将 `colorScheme` 设为 `"One Tone Dark"`，同时继续向 `schemes` 与 `themes` 写入 `One Tone Light` 和 `One Tone Dark`。
+4. **新增目标（`antigravity` 与 `antigravity-ide`）**：
+   - `antigravity`：管理 `~/.gemini/config/config.json`（`userSettings.themeMode = "THEME_MODE_INHERIT"`、`customThemeSeedsLight`、`customThemeSeedsDark` 及其全部 5 个种子键）与 `%APPDATA%\Antigravity\app_storage.json`（`hubSurfaceBackgroundColor`）。
+   - `antigravity-ide`：复用 `VSCodeFamilyAdapter`，采用标准路径 `%APPDATA%\Antigravity IDE\User\settings.json` 与 `~/.antigravity-ide/extensions`。
+5. **C 盘标准路径优先与便携目录镜像**：`resolve_editor_spec` 将 `standard` C 盘路径排在 `portable` 与 `launcher` 路径之前，执行编辑器 CLI 命令时显式传入 `--user-data-dir` 与 `--extensions-dir`，并将已存在的便携/启动器目录记录在 `mirror_targets` 中，使 `VSCodeFamilyAdapter` 同时对 C 盘标准目录与已存在的便携 `data/` 目录执行 Snapshot、Apply、Verify 与 Rollback。
+6. **扩展字段覆盖与版本回退映射**：为 ChatGPT App 主题补充 `accentSource = "custom"`，为 Windows 补充 `AccentColorInactive` 与 `Control Panel\Colors\Background`，为 VS Code 家族主题补充 `window.activeBorder`、`window.inactiveBorder`、`editor.selectionForeground` 与 `gauge.*`。支持已验证的 Workbench 基线 `1.107.0`、`1.107.1`、`1.140.0` 与 `1.145.3`，并将 `package.json` 中的其他有效语义版本号映射到最接近的已验证基线，而不再直接跳过。
+7. **精简 Skill 与 CLI 工作流**：在 CLI 中新增 `one-tone sync` 与 `one-tone rollback [--latest]`，同时完整保留 `preview`、`apply`、`verify` 与 `rollback <transaction_id>`。弹窗选择严格限定在 Agent Skill 层。

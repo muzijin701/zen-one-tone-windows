@@ -8,4 +8,4 @@ Preview, apply, verify, and roll back coordinated themes for Windows desktop, wa
 
 - Follow the [installation guide](https://github.com/muzijin701/zen-one-tone-windows/blob/main/README.en.md) to add the plugin or standalone Skill.
 - Select `zen-one-tone-windows` in your agent and provide a Seed Color (for example, `#22C55E`). See the [Skill](skills/zen-one-tone-windows/SKILL.md) for the workflow.
-- Snapshots are saved automatically before any change and can be restored anytime with `rollback --latest`. Save your work first, as Chrome, MATLAB, and GitHub Copilot desktop may be closed before writing.
+- Snapshots are saved automatically before each change and can be restored with `rollback --latest`. Save your work first. Running instances of Chrome, MATLAB, GitHub Copilot desktop, and DeepSeek Harness close before writes.

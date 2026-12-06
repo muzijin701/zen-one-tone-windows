@@ -1,5 +1,7 @@
 # ChatGPT App 主题 Target 迁移开发说明
 
+[English](2026-08-10-chatgpt-app-theme-target.en.md)
+
 ## Problem Statement
 
 用户希望通过 One-Tone 统一 ChatGPT Windows/macOS 桌面 App 的界面主题，但当前实现把该目标命名为 `codex`，容易与 Codex CLI/TUI 混淆。用户明确只讨论 ChatGPT App；CLI 主题已经由 Windows Terminal 配置处理，不纳入本需求。

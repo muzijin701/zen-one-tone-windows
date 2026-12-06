@@ -1,34 +1,36 @@
-# ADR 0007: Workstation Plugin boundaries
+# ADR 0007：工作站 Plugin 边界
 
-## Status
+[English](0007-workstation-plugin-boundaries.en.md)
 
-Superseded by [ADR 0011](0011-single-plugin-antigravity-and-standard-editor-paths.md) — 2026-11-12 (originally Accepted — 2026-07-26)
+## 状态
 
-## Context
+已由 [ADR 0011](0011-single-plugin-antigravity-and-standard-editor-paths.md) 取代 — 2026-11-12（原接受日期：2026-07-26）
 
-The Marketplace now includes two workstation capabilities in addition to One-Tone: desktop organization and baseline toolchain setup. Both capabilities modify user-visible Windows state, but they have different ownership, rollback and external-tool boundaries.
+## 背景
 
-The desktop capability deletes shortcuts and moves other desktop content. The toolchain capability preserves existing software and installs only missing Python, Git, uv and Node.js, preferring Scoop under a fixed D-drive root. A shared runtime or background service would make the independently distributable Skills harder to install, test and roll back.
+Marketplace 当时除 One-Tone 外还包含两项工作站能力：桌面整理与基础工具链配置。两项能力都会修改用户可见的 Windows 状态，但各自拥有不同的归属范围、回滚语义与外部工具边界。
 
-## Decision
+桌面能力会删除快捷方式并移动其他桌面内容；工具链能力则保留已有软件，仅安装缺失的 Python、Git、uv 与 Node.js，并优先使用固定 D 盘根目录下的 Scoop。若引入共享运行时或后台服务，会使各自独立分发的 Skill 更难安装、测试与回滚。
 
-1. `zen-desktop-zero` and `zen-scoop-toolchain` are separate Plugin envelopes, each containing one self-contained Skill runtime.
-2. `zen-desktop-zero` owns the current user’s Resolved desktop and `D:\data` category destinations. It does not process the Public Desktop or other users.
-3. `zen-scoop-toolchain` owns `D:\software\scoop`. It preserves unrelated content in `D:\software` and does not uninstall or reset existing tools.
-4. The two Plugins do not import a shared root runtime and do not install a background enforcement service. Shared behavior is represented through documentation and external result conventions until a second real implementation justifies a reviewed seam.
-5. Each Skill keeps its own Preview, explicit confirmation, Apply and Verify boundary. Desktop file moves have explicit transaction-ID rollback; deleted shortcuts are not restorable. Winget fallback is allowed but reports path non-conformity when Windows chooses the installation path.
+## 决策
 
-## Consequences
+1. `zen-desktop-zero` 与 `zen-scoop-toolchain` 作为独立的 Plugin 封装，各自包含一个自包含的 Skill 运行时。
+2. `zen-desktop-zero` 仅管理当前用户的已解析桌面目录与 `D:\data` 分类目标目录，不处理公共桌面或其他用户。
+3. `zen-scoop-toolchain` 仅管理 `D:\software\scoop`，保留 `D:\software` 中的无关内容，且不卸载或重置已有工具。
+4. 两个 Plugin 之间不引入共享根运行时，也不安装后台强制执行服务。共享行为先通过文档与外部结果约定表达，直到出现第二个真实实现足以支撑经评审的抽象接缝。
+5. 每个 Skill 保留各自的 Preview、显式确认、Apply 与 Verify 边界。桌面文件移动支持按事务 ID 显式回滚；已删除的快捷方式不可恢复。允许回退到 Winget，但当 Windows 自行决定安装路径时须报告路径不一致。
 
-- Users can install or invoke desktop organization and toolchain setup independently.
-- Tests remain local to each Plugin and can use separate fake desktop, process and installer backends.
-- Some workflow logic is intentionally duplicated across Skill runtimes; this preserves independent distribution and avoids premature shared infrastructure.
-- The Marketplace and Plugin metadata must register both new envelopes, and README, Skill and testing documents must describe their distinct safety boundaries.
-- Adding background enforcement, broad deletion, cross-Plugin imports or a third directory-initialization Plugin requires a new architectural decision.
+## 影响
 
-## Rejected Alternatives
+- 用户可以独立安装或调用桌面整理与工具链配置能力。
+- 测试保持在各自 Plugin 内部，可使用独立的桌面、进程与安装器测试替身。
+- 部分工作流逻辑有意在各 Skill 运行时中重复，以维持独立分发并避免过早建设共享基础设施。
+- Marketplace 与 Plugin 元数据必须注册这两个新封装，且 README、Skill 与测试文档必须说明它们各自的安全边界。
+- 若需增加后台强制执行、大范围删除、跨 Plugin 导入或第三个目录初始化 Plugin，必须另行制定架构决策。
 
-- One combined workstation Plugin: rejected because desktop deletion and toolchain installation have different user consent and recovery boundaries.
-- A shared root runtime: rejected because no second implementation currently justifies cross-Plugin coupling.
-- A background service that blocks non-Search launches: rejected because Skill invocation is the product boundary and continuous enforcement would add hidden system state.
-- A Plugin that owns and clears all of `D:\data` or `D:\software`: rejected because existing user content must be preserved.
+## 否决方案
+
+- 合并为一个综合工作站 Plugin：否决，因为桌面删除与工具链安装具有不同的用户授权与恢复边界。
+- 建立共享根运行时：否决，因为当时尚无第二个实现足以证明跨 Plugin 耦合的合理性。
+- 通过后台服务拦截非搜索方式的启动：否决，因为 Skill 调用本身就是产品边界，持续强制执行会引入隐蔽的系统状态。
+- 让单个 Plugin 接管并清空整个 `D:\data` 或 `D:\software`：否决，因为必须保留既有用户内容。

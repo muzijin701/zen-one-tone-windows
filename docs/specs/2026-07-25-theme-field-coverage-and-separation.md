@@ -1,5 +1,7 @@
 # 主题字段覆盖与相邻区域可区分性开发说明
 
+[English](2026-07-25-theme-field-coverage-and-separation.en.md)
+
 ## Problem Statement
 
 用户使用统一主题后，部分界面区域与周围颜色过于接近，难以判断工具栏、标签、面板、输入区、非活动区、选区和焦点边界的范围。现有实现还没有把六个 Target 的完整公开主题字段固化为可验收的 Field inventory，因此“字段已覆盖”和“字段可见且可区分”都难以证明。

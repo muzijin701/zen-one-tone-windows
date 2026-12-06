@@ -1,5 +1,7 @@
 # Windows Shell Accent contrast for fixed white glyphs
 
+[English](2026-08-12-windows-shell-accent-contrast.en.md)
+
 ## Status
 
 ready-for-agent

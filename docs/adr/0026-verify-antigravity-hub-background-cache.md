@@ -1,5 +1,7 @@
 # ADR 0026 — 校验 Antigravity Hub 背景缓存
 
+[English](0026-verify-antigravity-hub-background-cache.en.md)
+
 ## Context
 
 Antigravity 桌面端 2.38.0 启动时读取 `app_storage.json` 的 `hubSurfaceBackgroundColor`。页面加载后会把实际 CSS `--background` 写回该字段。浅色模式下已观察到应用把启动兜底色 `#4C554E` 更新为 Plan 的浅色背景 `#D7E8DB`，触发了 [ADR 0017](0017-mode-independent-single-value-surfaces.md) 的固定值校验。临时配置复现表明，回写如果发生在 Apply 的校验之前，还会触发补偿回滚。

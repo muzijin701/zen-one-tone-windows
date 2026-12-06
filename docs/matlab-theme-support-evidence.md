@@ -1,5 +1,7 @@
 # Windows MATLAB 桌面主题支持评估与验证记录
 
+[English](matlab-theme-support-evidence.en.md)
+
 2026-11-22 核查与隔离实测更新。**Windows MATLAB（`>= R2025a` Web 桌面，实测基线 `R2026a` / `26.1`）已通过隔离 `MATLAB_PREFDIR` 实测并按 [ADR 0016](adr/0016-matlab-desktop-mlsettings-target.md) 纳入 One-Tone 默认 Target 矩阵（`matlab`，校验结果固定为 `partial`）。** 初始纯文档排查阶段因缺乏 `.mlsettings` 离线读写实证曾暂列为候选；后续在隔离临时 `MATLAB_PREFDIR` 目录下完成了 R2026a 原生序列化抓包、Python 离线原子改写后 `matlab -batch` 零警告回读验证、快照还原验证及运行态并发覆写实验，确认了离线原子改写 + fail-closed `Live-process write guard` + 子键级 Rollback 的安全边界。真实 GUI 桌面渲染对比度仍保持 `rendering_verification = untested`，Toolstrip/Header/侧边栏等安装包内置 Chrome 保持 `unsupported`。 [Target 矩阵](../plugin/skills/zen-one-tone-windows/references/targets.md) · [ADR 0016](adr/0016-matlab-desktop-mlsettings-target.md) · [开发规格](specs/2026-11-22-matlab-desktop-theme-target.md) · [MATLAB Adapter](../plugin/skills/zen-one-tone-windows/src/one_tone/adapters/matlab.py)
 
 ## 自定义范围

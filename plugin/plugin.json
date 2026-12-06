@@ -2,21 +2,31 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "zen-one-tone-windows",
   "version": "0.2.0",
-  "description": "预览、应用、验证并回滚统一的 Windows 主题。",
+  "description": "预览、应用、验证并回滚统一的 Windows 主题。 Preview, apply, verify, and roll back a unified Windows theme.",
   "author": {
     "name": "muzijin701",
     "url": "https://github.com/muzijin701"
   },
+  "homepage": "https://github.com/muzijin701/zen-one-tone-windows",
+  "repository": "https://github.com/muzijin701/zen-one-tone-windows",
+  "license": "MIT",
+  "keywords": ["windows", "theme", "windows-terminal", "agent-skill", "codex-plugin"],
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "统一 Windows 主题",
-        "shortDescription": "从单个主色安全统一 Windows 应用主题",
-        "longDescription": "使用同一个 Palette，在受支持的 Windows 目标之间预览、应用、验证并回滚主题。",
+        "shortDescription": "用一个主色统一 Windows 主题。 Unify Windows themes with one seed color.",
+        "longDescription": "从一个主色为受支持的 Windows 系统和应用生成主题，预览、应用、验证并按事务回滚。 Preview, apply, and verify themes derived from one seed color across Windows and supported apps, with per-transaction rollback.",
         "developerName": "muzijin701",
         "category": "Productivity",
-        "capabilities": [],
-        "defaultPrompt": "使用 $zen-one-tone-windows 预览并安全地将一个 Seed Color 应用到全部已实现的 Windows 目标；只有用户明确指定时才缩小范围。",
+        "capabilities": ["Write", "Automation"],
+        "websiteURL": "https://github.com/muzijin701/zen-one-tone-windows",
+        "brandColor": "#7456CC",
+        "defaultPrompt": [
+          "使用 $zen-one-tone-windows 预览以 #7456CC 为主色的 Windows 主题。",
+          "使用 $zen-one-tone-windows 以我选的主色同步 Windows Terminal 和 VS Code 的主题。",
+          "使用 $zen-one-tone-windows 回滚最近一次主题修改。"
+        ],
         "composerIcon": "./assets/logo.png",
         "logo": "./assets/logo.png",
         "logoDark": "./assets/logo-dark.png"

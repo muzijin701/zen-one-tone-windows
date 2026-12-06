@@ -1,56 +1,58 @@
-# ADR 0020: Chrome theme sync isolation
+# ADR 0020：Chrome 主题同步隔离
 
-## Status
+[English](0020-chrome-theme-sync-isolation.en.md)
 
-Accepted — 2026-11-25; supersedes the Chrome Sync caveat / manual default-theme reset clause of [ADR 0018](0018-chrome-native-preferences-dynamic-theme.md); extends the Chrome `Preferences` boundary in [ADR 0019](0019-managed-process-shutdown-and-reliability.md).
+## 状态
 
-See [ADR 0024](0024-bind-theme-compatibility-to-plan.md) for the compatibility revision and current implementation status.
+已接受 — 2026-11-25；取代 [ADR 0018](0018-chrome-native-preferences-dynamic-theme.md) 中关于 Chrome Sync 提示及手动重置默认主题的条款；扩展 [ADR 0019](0019-managed-process-shutdown-and-reliability.md) 中的 Chrome `Preferences` 边界。
 
-## Context
+关于兼容性修订与当前实现状态，参见 [ADR 0024](0024-bind-theme-compatibility-to-plan.md)。
 
-Following [ADR 0018](0018-chrome-native-preferences-dynamic-theme.md) and [ADR 0019](0019-managed-process-shutdown-and-reliability.md), live verification on a signed-in Google Chrome desktop profile showed that writing a new Seed Color (green `#22C55E`, `user_color2 = -14498466`) to `Preferences` still reverted to the user's older purple cloud theme (`-8635667`) on launch when Chrome Sync held an active theme (`sync.themes = true` and `browser.theme.saved_local_theme` present).
+## 背景
 
-Controlled live experiments against local Windows Google Chrome `158` (`Default` profile, with full backup/restore) established exact empirical facts:
+在 [ADR 0018](0018-chrome-native-preferences-dynamic-theme.md) 与 [ADR 0019](0019-managed-process-shutdown-and-reliability.md) 落地后，对已登录的 Google Chrome 桌面 Profile 进行真实环境验证时发现：当 Chrome Sync 持有活动主题（`sync.themes = true` 且存在 `browser.theme.saved_local_theme`）时，即便已向 `Preferences` 写入新的 Seed Color（绿色 `#22C55E`，`user_color2 = -14498466`），Chrome 启动后仍会还原回用户云端的旧紫色主题（`-8635667`）。
 
-1. **`sync.*` preferences are outside `Secure Preferences` HMAC protection**:
-   - Inspecting `Secure Preferences` showed `"sync": {}` and `protection.macs.sync` = `None`. Modifying `sync.*` in `Preferences` leaves `Secure Preferences` `protection.macs` 100% intact.
-   - By contrast, `account_values.browser` IS covered by `protection.macs.account_values`, so `account_values` must remain untouched. (Local `account_values.browser.theme` held `{"color_scheme": 0}` only.)
-2. **Offline reset to the default Chrome theme while keeping `sync.themes = true` fails (Exp 2)**:
-   - Removing `user_color2` / `browser.theme.saved_local_theme` and setting `extensions.theme.id = ""` offline while leaving `sync.themes = true` caused Chrome Sync on startup to overwrite `Preferences` back to the cloud-stored color and restore `browser.theme.saved_local_theme = "CAAQAEgB"` within seconds.
-3. **Disabling `sync.themes` WITHOUT removing `browser.theme.saved_local_theme` also fails (Exp 1a / 1b1)**:
-   - Setting `sync.keep_everything_synced = false`, `sync.themes = false`, and `sync.data_type_status_for_sync_to_signin.themes = false` while leaving `browser.theme.saved_local_theme = "CAAQAEgB"` caused Chromium's `ThemeSyncableService::StopSyncing()` to restore the saved local default theme on launch, clearing `user_color2` and setting `extensions.theme.id = ""`.
-4. **Disabling `sync.themes` AND removing `browser.theme.saved_local_theme` succeeds across launches and consecutive seed changes (Exp 1b2 / 1c)**:
-   - Setting `sync.keep_everything_synced = false`, `sync.themes = false`, and `sync.data_type_status_for_sync_to_signin.themes = false` AND deleting `browser.theme.saved_local_theme` alongside `user_color2 = -14498466` persisted green cleanly across full Chrome launch/close, preserved `bookmarks`/`passwords`/`extensions`/etc. as `true`, left `Secure Preferences` MACs intact, and allowed a subsequent offline seed change to sky blue (`#0EA5E9`, `-15817239`) to stick cleanly without cloud override.
+在本地 Windows Google Chrome `158`（`Default` Profile，带完整备份/恢复）上进行的受控实机实验确立了确切的经验事实：
 
-## Decision
+1. **`sync.*` 首选项不在 `Secure Preferences` 的 HMAC 保护范围内**：
+   - 检查 `Secure Preferences` 显示 `"sync": {}` 且 `protection.macs.sync` 为 `None`。修改 `Preferences` 中的 `sync.*` 时，`Secure Preferences` 的 `protection.macs` 100% 保持完整。
+   - 相比之下，`account_values.browser` **受** `protection.macs.account_values` 保护，因此 `account_values` 必须保持不触碰。（本地 `account_values.browser.theme` 仅包含 `{"color_scheme": 0}`。）
+2. **保持 `sync.themes = true` 而仅离线重置为默认 Chrome 主题会失败（实验 2）**：
+   - 在保留 `sync.themes = true` 的情况下离线移除 `user_color2` / `browser.theme.saved_local_theme` 并将 `extensions.theme.id` 设为 `""`，Chrome Sync 在启动几秒内就会把 `Preferences` 覆写回云端颜色，并恢复 `browser.theme.saved_local_theme = "CAAQAEgB"`。
+3. **关闭 `sync.themes` 但不移除 `browser.theme.saved_local_theme` 同样会失败（实验 1a / 1b1）**：
+   - 设置 `sync.keep_everything_synced = false`、`sync.themes = false` 与 `sync.data_type_status_for_sync_to_signin.themes = false` 但保留 `browser.theme.saved_local_theme = "CAAQAEgB"` 时，Chromium 的 `ThemeSyncableService::StopSyncing()` 会在启动时恢复保存的本地默认主题，清除 `user_color2` 并将 `extensions.theme.id` 设为 `""`。
+4. **同时关闭 `sync.themes` 并移除 `browser.theme.saved_local_theme` 在跨重启与连续换色中均成功（实验 1b2 / 1c）**：
+   - 设置 `sync.keep_everything_synced = false`、`sync.themes = false`、`sync.data_type_status_for_sync_to_signin.themes = false` 并删除 `browser.theme.saved_local_theme`，同时写入 `user_color2 = -14498466`，绿色在完整的 Chrome 启动/关闭后稳定持久，保留了 `bookmarks`/`passwords`/`extensions` 等均为 `true`，`Secure Preferences` MAC 完好无损，并且后续离线改色为天蓝（`#0EA5E9`，`-15817239`）同样稳定生效而不被云端覆盖。
 
-1. **Conditional automatic `Chrome theme sync isolation` during `Apply` (`chrome` Target)**:
-   - Unconditionally remove `browser.theme.saved_local_theme` as part of Chrome's managed override cleanup.
-   - Only when the active Profile's `Preferences` indicates active/configured Sync (`sync.has_setup_completed == true`, `sync.keep_everything_synced == true`, `sync.themes == true`, or `sync.data_type_status_for_sync_to_signin.themes == true`):
-     - If `sync.keep_everything_synced` is not already `false`, set `sync.keep_everything_synced = false` and expand every missing key in Chrome's standard syncable data types (`apps`, `autofill`, `bookmarks`, `extensions`, `passwords`, `payments`, `preferences`, `reading_list`, `saved_tab_groups`, `tabs`, `typed_urls`) to `true`, while preserving any standard type the user had already set to `false`. (Note: Chrome 158 live testing covered `keep_everything_synced = false`; this `keep_everything_synced = true` expansion branch is derived from Chromium `SyncPrefs` source behavior and has not yet been live-tested against a `keep_everything_synced = true` Chrome account.)
-     - Set `sync.themes = false`, and if `sync.data_type_status_for_sync_to_signin.themes` is present, set it to `false`.
-   - Do **not** create a `sync` section on pure local non-synced profiles where no active sync indicator exists.
-   - Continue to treat `Secure Preferences`, `Sync Data/LevelDB`, and `account_values` as strictly off-limits.
-2. **Strict `Verify` enforcement and honest `sync_caveat` reporting**:
-   - `Verify` requires `browser.theme.saved_local_theme` to be absent, and for profiles with Sync state (`_is_sync_tracked_for_verify`) strictly requires `sync.keep_everything_synced == false`, `sync.themes == false`, and `sync.data_type_status_for_sync_to_signin.themes == false` (when present). Re-enabling theme sync in Chrome causes `Verify` to report `failed`.
-   - Clear `sync_caveat = false` once theme sync is isolated and `account_values.browser.theme` / `account_values.extensions.theme` contain no explicit theme/color override (ignoring benign `{"color_scheme": 0}`), surfacing `sync_caveat = true` only when drift or an unmanaged `account_values` theme override remains.
-3. **Field-level Snapshot / Rollback with legacy snapshot compatibility**:
-   - `Snapshot` records exact presence and values for `browser.theme.saved_local_theme`, `sync.keep_everything_synced`, `sync.themes`, `sync.data_type_status_for_sync_to_signin.themes`, and all 11 standard syncable data type keys (plus container presence flags for `sync` and `sync.data_type_status_for_sync_to_signin`).
-   - `Rollback` restores every snapshotted key at field level (including restoring `keep_everything_synced = true` and removing newly expanded sync type keys while keeping post-Apply edits), while skipping newly added sync/override keys when rolling back older `v10`/`v11` snapshots that only recorded the 8 core keys.
-4. **Inventory and `APPEARANCE_POLICY` revision bump (`2026-11-25.v12` / `2026-11-25.v6`)**:
-   - Add `browser.theme.saved_local_theme` (`remove-override`, `display_property`) and the three sync isolation fields (`sync.keep_everything_synced`, `sync.themes`, `sync.data_type_status_for_sync_to_signin.themes`, `display_property`) to `FIELD_INVENTORY["chrome"]` and bump `_INVENTORY_VERSION` to `2026-11-25.v6`.
-   - Bump `APPEARANCE_POLICY["revision"]` to `2026-11-25.v12` with `chrome = "native_preferences_system_following_tonal_spot_clean_ntp_sync_isolated"`.
+## 决策
 
-## Consequences
+1. **在 `Apply`（`chrome` Target）中执行条件式自动 `Chrome theme sync isolation`**：
+   - 作为 Chrome 受管覆盖清理的一部分，无条件删除 `browser.theme.saved_local_theme`。
+   - 仅当活动 Profile 的 `Preferences` 表明存在活动/已配置的同步（`sync.has_setup_completed == true`、`sync.keep_everything_synced == true`、`sync.themes == true` 或 `sync.data_type_status_for_sync_to_signin.themes == true`）时：
+     - 若 `sync.keep_everything_synced` 尚不为 `false`，将其设为 `false` 并将 Chrome 标准可同步数据类型（`apps`、`autofill`、`bookmarks`、`extensions`、`passwords`、`payments`、`preferences`、`reading_list`、`saved_tab_groups`、`tabs`、`typed_urls`）中缺失的每个键展开设为 `true`，同时保留用户此前已设为 `false` 的任何标准类型。（注：Chrome 158 实机测试覆盖了 `keep_everything_synced = false`；`keep_everything_synced = true` 的展开分支依据 Chromium `SyncPrefs` 源码行为推导，尚未在 `keep_everything_synced = true` 的 Chrome 账号上实测。）
+     - 将 `sync.themes` 设为 `false`，且若存在 `sync.data_type_status_for_sync_to_signin.themes` 也将其设为 `false`。
+   - 对不存在任何活动同步指示器的纯本地非同步 Profile，**不**创建 `sync` 节。
+   - 继续将 `Secure Preferences`、`Sync Data/LevelDB` 与 `account_values` 严格列为禁区。
+2. **严格执行 `Verify` 与如实报告 `sync_caveat`**：
+   - `Verify` 要求 `browser.theme.saved_local_theme` 不存在，并对具有同步状态的 Profile（`_is_sync_tracked_for_verify`）严格要求 `sync.keep_everything_synced == false`、`sync.themes == false` 以及（存在时）`sync.data_type_status_for_sync_to_signin.themes == false`。在 Chrome 中重新开启主题同步会导致 `Verify` 报告 `failed`。
+   - 一旦主题同步已隔离且 `account_values.browser.theme` / `account_values.extensions.theme` 不含显式主题/颜色覆盖（忽略无害的 `{"color_scheme": 0}`），即清除 `sync_caveat = false`；仅当存在配置漂移或残留非受管 `account_values` 主题覆盖时才上报 `sync_caveat = true`。
+3. **字段级 Snapshot / Rollback 与旧快照兼容**：
+   - `Snapshot` 记录 `browser.theme.saved_local_theme`、`sync.keep_everything_synced`、`sync.themes`、`sync.data_type_status_for_sync_to_signin.themes` 及全部 11 个标准可同步数据类型键的精确存在性与值（以及 `sync` 和 `sync.data_type_status_for_sync_to_signin` 容器的存在标记）。
+   - `Rollback` 按字段级恢复每个已快照的键（包括恢复 `keep_everything_synced = true`、移除新展开的同步类型键，同时保留 Apply 后的其他改动）；回滚仅记录 8 个核心键的旧版 `v10`/`v11` 快照时则跳过新增的同步/覆盖键。
+4. **升级 Field inventory 与 `APPEARANCE_POLICY` 版本（`2026-11-25.v12` / `2026-11-25.v6`）**：
+   - 在 `FIELD_INVENTORY["chrome"]` 中新增 `browser.theme.saved_local_theme`（`remove-override`、`display_property`）以及三个同步隔离字段（`sync.keep_everything_synced`、`sync.themes`、`sync.data_type_status_for_sync_to_signin.themes`，`display_property`），并将 `_INVENTORY_VERSION` 升至 `2026-11-25.v6`。
+   - 将 `APPEARANCE_POLICY["revision"]` 升至 `2026-11-25.v12`，对应 `chrome = "native_preferences_system_following_tonal_spot_clean_ntp_sync_isolated"`。
 
-- Signed-in Chrome users running `sync` automatically isolate theme sync without manual Customize Chrome intervention, while keeping bookmarks, passwords, extensions, tabs, and other synced data active.
-- Toggling Chrome's "Themes" sync switch back on is surfaced deterministically as verification drift rather than silently failing on next launch.
-- Chrome themes stop syncing across the user's other devices while One-Tone is applied; `Rollback` cleanly re-enables the prior sync configuration.
-- Older `v11` and earlier Plans are rejected by `load_plan()` until refreshed via Preview, while existing transaction rollbacks continue to work independently.
+## 影响
 
-## Rejected Alternatives
+- 已登录的 Chrome 用户运行 `sync` 时会自动隔离主题同步，无需到“自定义 Chrome”手动干预，同时保持书签、密码、扩展、标签页及其他同步数据正常开启。
+- 重新打开 Chrome 的“主题”同步开关会被确定性地识别为校验漂移，而非在下次启动时静默失效。
+- 在 One-Tone 应用期间，Chrome 主题不再同步到用户的其他设备；执行 `Rollback` 可干净恢复原有同步配置。
+- `v11` 及更早的旧 Plan 会在 `load_plan()` 时被拒绝，需经 Preview 刷新；既有事务回滚继续独立运行。
 
-- **Offline reset to default Chrome theme while keeping `sync.themes = true`**: empirically disproved by Exp 2; Chrome Sync immediately restores the cloud theme.
-- **Disabling `sync.themes = false` without removing `browser.theme.saved_local_theme`**: empirically disproved by Exp 1a/1b1; `StopSyncing()` restores the saved local default theme.
-- **Setting enterprise Registry policies `SyncTypesListDisabled` or `BrowserThemeColor`**: rejected because enterprise policies trigger Chrome's "Managed by your organization" UI banner and lock user controls.
-- **Mutating `Secure Preferences`, `account_values`, or `Sync Data/LevelDB`**: rejected because `account_values` and `Secure Preferences` are HMAC-protected and binary LevelDB mutation is fragile.
+## 否决方案
+
+- **保持 `sync.themes = true` 仅离线重置为默认 Chrome 主题**：已被实验 2 实证推翻；Chrome Sync 会立即还原云端主题。
+- **仅设 `sync.themes = false` 而不删除 `browser.theme.saved_local_theme`**：已被实验 1a/1b1 实证推翻；`StopSyncing()` 会还原保存的本地默认主题。
+- **设置企业注册表策略 `SyncTypesListDisabled` 或 `BrowserThemeColor`**：否决，因为企业策略会触发 Chrome 的“由贵组织管理”横幅并锁定用户控件。
+- **修改 `Secure Preferences`、`account_values` 或 `Sync Data/LevelDB`**：否决，因为 `account_values` 与 `Secure Preferences` 受 HMAC 保护，且直接篡改二进制 LevelDB 过于脆弱。

@@ -1,5 +1,7 @@
 # 修复 Windows Terminal、ChatGPT App 内嵌终端与 SSH 的功能文字可读性
 
+[English](2026-10-05-terminal-readability.en.md)
+
 Status: configuration-implemented / rendering-acceptance-pending — 配置修复和 fixture 回归已实现；完整真实界面矩阵仍有未验项，不能宣称完整验收。
 
 Issue: [#21](https://github.com/MuZiJin701/zen-computer-marketplace/issues/21)

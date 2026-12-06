@@ -1,5 +1,7 @@
 # Windows GitHub Copilot 桌面端主题 Target 开发说明
 
+[English](2026-11-29-github-copilot-desktop-theme-target.en.md)
+
 ## Problem Statement
 
 Windows 上的 GitHub Copilot 桌面端（`github.exe`，`github/app` v1.5.0，基于 Tauri + WebView2）将 59 套双模式内置预设直接编译进应用程序包，既不提供外部自定义色板/Hex 注入接口，也不会动态读取任意 `Seed Color`；同时，其主题设置（`theme-settings-v2` 与 `native-first-paint-theme-v1`）与用户会话、工作区、账号等核心业务数据共同存放在 `~/.copilot/data.db` 的 `app_state` 表中，并在运行期被 `github.exe` 锁定及在退出时回写覆盖。
@@ -46,4 +48,4 @@ Windows 上的 GitHub Copilot 桌面端（`github.exe`，`github/app` v1.5.0，�
 ## References
 
 - [ADR 0021](../adr/0021-github-copilot-desktop-preset-matched-target.md)
-- [CONTEXT.md](../../CONTEXT.md)
+- [GLOSSARY.md](../../GLOSSARY.md)

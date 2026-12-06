@@ -1,5 +1,7 @@
 # Windows MATLAB 桌面主题 Target 开发说明
 
+[English](2026-11-22-matlab-desktop-theme-target.en.md)
+
 ## Problem Statement
 
 Windows 上的新版 MATLAB（R2025a 及以上 Web 桌面架构）支持原生 `Light` / `Dark` / `System` 主题与按模式独立保存的内容区/语法配色，但目前不在 One-Tone 的受支持 Target 矩阵内。用户在统一 Windows、Terminal、编辑器与其他桌面客户端的主题后，MATLAB 的编辑器、命令行和工作区仍保持默认配色。
@@ -68,4 +70,4 @@ Windows 上的新版 MATLAB（R2025a 及以上 Web 桌面架构）支持原生 `
 
 - [ADR 0016](../adr/0016-matlab-desktop-mlsettings-target.md)
 - [Windows MATLAB 桌面主题支持评估](../matlab-theme-support-evidence.md)
-- [CONTEXT.md](../../CONTEXT.md)
+- [GLOSSARY.md](../../GLOSSARY.md)

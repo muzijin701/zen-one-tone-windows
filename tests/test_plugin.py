@@ -7,10 +7,22 @@ def test_plugin_scaffold_is_present():
     manifest = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
     assert manifest["$schema"] == "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
     assert manifest["name"] == "zen-one-tone-windows"
-    assert manifest["extensions"]["com.openai"]["interface"]["displayName"] == "统一 Windows 主题"
+    assert manifest["homepage"] == "https://github.com/muzijin701/zen-one-tone-windows"
+    assert manifest["repository"] == "https://github.com/muzijin701/zen-one-tone-windows"
+    assert manifest["license"] == "MIT"
+    assert manifest["author"] == {"name": "muzijin701", "url": "https://github.com/muzijin701"}
+    assert isinstance(manifest["keywords"], list) and manifest["keywords"]
+    interface = manifest["extensions"]["com.openai"]["interface"]
+    assert interface["displayName"] == "统一 Windows 主题"
+    assert interface["websiteURL"] == manifest["homepage"]
+    assert interface["capabilities"] == ["Write", "Automation"]
+    assert interface["brandColor"].startswith("#") and len(interface["brandColor"]) == 7
+    assert isinstance(interface["defaultPrompt"], list) and len(interface["defaultPrompt"]) >= 2
+    assert all(isinstance(prompt, str) and prompt.strip() for prompt in interface["defaultPrompt"])
     claude_manifest = json.loads((root / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
     assert claude_manifest["name"] == manifest["name"]
     assert claude_manifest["version"] == manifest["version"]
+    assert claude_manifest["author"] == manifest["author"]
     for removed in (".cursor-plugin", ".grok-plugin", ".codex-plugin"):
         assert not (root / removed).exists(), removed
     assert [path.name for path in (root / "skills").iterdir() if path.is_dir()] == [manifest["name"]]
@@ -58,11 +70,20 @@ def test_plugin_declares_bundled_logo_variants():
 
 def test_repository_test_layout_is_documented():
     root_readme = Path("README.md").read_text(encoding="utf-8")
+    root_readme_en = Path("README.en.md").read_text(encoding="utf-8")
     plugin_readme = Path("plugin/README.md").read_text(encoding="utf-8")
+    plugin_readme_en = Path("plugin/README.en.md").read_text(encoding="utf-8")
     assert "(docs/README.md)" in root_readme
-    assert "可独立分发" in plugin_readme
+    assert "(docs/README.en.md)" in root_readme_en
+    assert "独立 Skill" in plugin_readme
+    assert "(skills/zen-one-tone-windows/SKILL.md)" in plugin_readme
+    assert "DeepSeek Harness" in plugin_readme
+    assert "DeepSeek Harness" in plugin_readme_en
     assert Path("tests/README.md").is_file()
+    assert Path("tests/README.en.md").is_file()
+    assert Path("tests/test_docs_layout.py").is_file()
     assert Path("docs/README.md").is_file()
+    assert Path("docs/README.en.md").is_file()
     assert Path("tests/runtime/test_palette.py").is_file()
 
 

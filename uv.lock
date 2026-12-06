@@ -73,7 +73,7 @@ wheels = [
 ]
 
 [[package]]
-name = "zen-computer-marketplace-dev"
+name = "zen-one-tone-windows-dev"
 version = "0.2.0"
 source = { virtual = "." }
 

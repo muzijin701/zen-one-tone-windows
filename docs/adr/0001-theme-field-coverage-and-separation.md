@@ -1,6 +1,7 @@
-# Theme field coverage and adjacent-region separation
+# 主题字段覆盖与相邻区域分离
 
-Status: accepted.
+[English](0001-theme-field-coverage-and-separation.en.md)
 
-The theme workflow will treat Plan Palette generation as the highest shared Seam, use a small set of semantic Visual roles, and maintain a versioned Field inventory for all six Targets. Same-semantic fields may share colors, but adjacent UI regions require measurable separation; passive regions target 1.2:1 and interactive boundaries target 3:1 while text retains its existing contrast targets. This balances complete public-field coverage with a coherent palette, avoids per-field color noise, and makes unsupported version-specific fields visible as partial rather than silently omitted.
+状态：已接受。
 
+主题工作流将 Plan Palette 生成作为最高层的共享接缝，使用一小组语义化的 Visual role，并为全部六个 Target 维护带版本标识的 Field inventory。相同语义的字段可以共用颜色，但相邻 UI 区域必须具备可度量的分离度：非交互区域目标为 1.2:1，交互边界目标为 3:1，文字则保留既有对比度要求。这在完整的公开字段覆盖与一致的色板之间取得平衡，避免逐字段的色彩噪声，并让受版本限制而不受支持的字段明确呈报为 `partial`，而非静默忽略。

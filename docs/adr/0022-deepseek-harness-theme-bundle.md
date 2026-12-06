@@ -1,5 +1,7 @@
 # ADR 0022 · DeepSeek Harness 桌面主题使用独立主题组件
 
+[English](0022-deepseek-harness-theme-bundle.en.md)
+
 ## Status
 
 Accepted · 2026-11-29。用户确认官方 Windows Desktop `0.2.2-rc.5` 通过真实桌面验收，现已纳入默认同步。

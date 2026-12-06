@@ -1,5 +1,7 @@
 # Theme regression fixes and portable Shell integration
 
+[English](2026-08-03-theme-regressions-and-portable-shell-integration.en.md)
+
 ## Status
 
 ready-for-agent

@@ -1,5 +1,7 @@
 # ADR 0025 · 按 Chrome 主账号隔离主题同步
 
+[English](0025-isolate-chrome-theme-sync-for-primary-account.en.md)
+
 ## 状态
 
 2026-12-04 确认设计。代码和配置回归验证已完成。Chrome 158 的未登录隔离资料已通过重启验证，已登录账号的重启验收待完成。本决策修订 [ADR 0024](0024-bind-theme-compatibility-to-plan.md) 中 Chrome 的同步判定，保留 [ADR 0020](0020-chrome-theme-sync-isolation.md) 对旧版全量同步的规则。

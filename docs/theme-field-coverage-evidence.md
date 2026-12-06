@@ -1,5 +1,7 @@
 # 主题字段实施证据（摘要与基线索引）
 
+[English](theme-field-coverage-evidence.en.md)
+
 > [!NOTE]
 > 本文档自 `2026-11-29` 起同步更新至当前基线（Appearance policy `2026-11-29.v13` / Field inventory `2026-11-29.v7`）。本记录区分公开清单、安装版本能力、配置回读与真实渲染；配置 `verified` 不等同于视觉渲染验收。
 

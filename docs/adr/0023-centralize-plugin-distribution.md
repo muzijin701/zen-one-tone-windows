@@ -1,5 +1,7 @@
 # ADR 0023 · 通过公共插件市场分发 One-Tone
 
+[English](0023-centralize-plugin-distribution.en.md)
+
 ## Status
 
 Accepted · 2026-11-30。[公共插件市场](https://github.com/muzijin701/agent-plugin-marketplace)已上线。维护者已确认 Grok Build 的公共市场安装和 Codex 桌面端的显示验收。

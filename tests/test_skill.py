@@ -29,15 +29,18 @@ def test_readme_documents_full_adapter_boundaries():
     from pathlib import Path
 
     text = Path("README.md").read_text(encoding="utf-8")
-    assert "Plan" in text
-    assert "Preview" in text
+    supported = Path("docs/supported-apps.md").read_text(encoding="utf-8")
+    skill = Path("plugin/skills/zen-one-tone-windows/SKILL.md").read_text(encoding="utf-8")
     assert "Windows 10 22H2+" in text
-    assert "verify" in text
-    assert "verify plan-..." in text
-    assert "Transaction ID" in text
-    assert "八步" not in text
+    assert "Windows 11 22H2+" in text
+    assert "rollback --latest" in text
     assert "壁纸" in text
-    assert "partial" in text
+    assert "(docs/supported-apps.md)" in text
+    assert "八步" not in text
+    for token in ("partial", "ok", "failed", "skipped", "DeepSeek Harness", "MATLAB", "GitHub Copilot"):
+        assert token in supported
+    for token in ("Preview", "Apply", "Verify", "Rollback", "Plan"):
+        assert token in skill
 
 
 def test_skill_package_contains_runtime_and_launcher():
@@ -71,9 +74,13 @@ def test_agents_documents_current_scope():
     from pathlib import Path
 
     agents = Path("AGENTS.md").read_text(encoding="utf-8")
-    assert "Windows 10" in agents
-    assert "Windows 11" in agents
-    assert "只回滚失败目标" in agents
+    assert "Preview → Apply → Verify → Rollback" in agents
+    assert "GLOSSARY.md" in agents
+    assert "docs/architecture.md" in agents
+    assert "docs/testing.md" in agents
+    assert "目标失败只补偿该目标" in agents
+    assert "references/targets.md" in agents
+    assert "docs/supported-apps.md" in agents
 
 
 def test_root_project_is_test_only_and_skill_owns_cli():
@@ -101,13 +108,18 @@ def test_packaged_skill_preserves_explicit_invocation():
     assert "disable-model-invocation: true" in (skill / "SKILL.md").read_text(encoding="utf-8")
     metadata = (skill / "agents/openai.yaml").read_text(encoding="utf-8")
     assert "allow_implicit_invocation: false" in metadata
+    assert "default_prompt:" in metadata
 
 def test_readmes_document_root_and_skill_runtime_commands():
     from pathlib import Path
 
     root_readme = Path("README.md").read_text(encoding="utf-8")
+    root_readme_en = Path("README.en.md").read_text(encoding="utf-8")
     plugin_readme = Path("plugin/README.md").read_text(encoding="utf-8")
     developer_docs = Path("docs/README.md").read_text(encoding="utf-8")
     assert "(docs/README.md)" in root_readme
+    assert "(docs/README.en.md)" in root_readme_en
+    assert "uv run --project plugin/skills/zen-one-tone-windows one-tone --help" in developer_docs
     assert "python .\\scripts\\run_one_tone.py preview" in developer_docs
-    assert "uv run --project . one-tone" in plugin_readme
+    assert "(skills/zen-one-tone-windows/SKILL.md)" in plugin_readme
+    assert "rollback --latest" in plugin_readme

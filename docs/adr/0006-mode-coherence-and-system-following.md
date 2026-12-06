@@ -1,8 +1,9 @@
-# ADR 0006: Mode coherence and system-mode following
+# ADR 0006：模式一致性与系统模式跟随
 
-## Status
+[English](0006-mode-coherence-and-system-following.en.md)
 
-Accepted — 2026-07-26; updated by [ADR 0011](0011-single-plugin-antigravity-and-standard-editor-paths.md) — 2026-11-12; supersedes the auto-detect preservation parts of ADR 0003.
+## 状态
 
-One-Tone keeps Light and Dark as variants of one Seed Color: corresponding large-area roles retain their hue and ordering while allowing clean, bright Light surfaces (`MODE_TONAL_LIGHTNESS_DELTA = 0.75`, `MODE_LIGHT_SURFACE_MAX_LUMINANCE = 0.96`). Apply enables native system-mode following where a Target supports paired themes (VS Code, TRAE, Antigravity IDE, ChatGPT App, and Antigravity 2.0), while Windows Terminal defaults to `One Tone Dark` (still registering both Light and Dark schemes/themes), Chrome remains manual, and Windows system mode is never changed or watched by a background service.
+已接受 — 2026-07-26；由 [ADR 0011](0011-single-plugin-antigravity-and-standard-editor-paths.md) 更新 — 2026-11-12；取代 ADR 0003 中保留自动检测设置的部分。
 
+One-Tone 将浅色与深色保持为同一 Seed Color 的两种变体：对应的大面积角色保留其色相与明暗排序，同时允许清爽明亮的浅色表面（`MODE_TONAL_LIGHTNESS_DELTA = 0.75`、`MODE_LIGHT_SURFACE_MAX_LUMINANCE = 0.96`）。对于支持成对主题的 Target（VS Code、TRAE、Antigravity IDE、ChatGPT App 与 Antigravity 2.0），Apply 会启用原生系统模式跟随；Windows Terminal 默认使用 `One Tone Dark`（同时仍注册浅色与深色两套配色方案与主题），Chrome 保持手动切换，且绝不修改 Windows 系统模式或通过后台服务监听系统模式变化。

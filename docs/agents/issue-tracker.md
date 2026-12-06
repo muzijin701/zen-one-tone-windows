@@ -1,27 +1,16 @@
-# Issue tracker: GitHub
+# GitHub Issues
 
-Issues for this repository live in GitHub Issues at muzijin701/zen-computer-marketplace. Use the gh CLI from the repository root; it resolves the repository from the Git remote.
+[English](issue-tracker.en.md)
 
-GitHub Issues hold task and request tracking. Detailed development specifications live in docs/specs/ and should be referenced from their issue when published.
+任务与需求统一记录在 `muzijin701/zen-one-tone-windows` 的 GitHub Issues。发布 Issue 时链接相关[开发规格](../specs/)。
 
-## Common operations
+## 读取
 
-~~~powershell
-gh issue list --state open --json number,title,body,labels,comments
-gh issue view <number> --json number,title,body,labels,comments,state,url
-gh issue create --title "..." --body-file <path>
-gh issue edit <number> --body-file <path>
-gh issue comment <number> --body-file <path>
-gh issue edit <number> --add-label "..." --remove-label "..."
-gh issue close <number>
-~~~
+1. 在仓库根目录运行 `gh issue list -R muzijin701/zen-one-tone-windows`，按状态和标签筛选。
+2. 用 `gh issue view <number> -R muzijin701/zen-one-tone-windows --json number,title,body,labels,comments,state,url` 查看正文、标签和评论。
 
-Use appropriate state and label filters when listing issues. Read the body, labels and comments before updating an existing ticket. For multiline issue bodies or comments, save the exact text to a UTF-8 file and pass --body-file.
+## 更新
 
-When a skill says to publish a ticket, create a GitHub issue. When it says to fetch a ticket, read the issue with its labels and comments. External writes follow the user's authorized task scope.
-
-## Pull requests as a triage surface
-
-**PRs as a request surface: no.**
-
-Pull requests are not an incoming triage request surface for this repository. An explicitly requested PR review is still handled as a review.
+- 在用户授权范围内使用 `gh issue create`、`gh issue edit`、`gh issue comment` 或 `gh issue close`，始终指定 `-R muzijin701/zen-one-tone-windows`。
+- 多行正文或评论用 UTF-8 文件和 `--body-file`。状态变更遵循[标签规则](triage-labels.md)。
+- Issue 是需求分流入口。用户明确要求的 PR 审查走审查流程。

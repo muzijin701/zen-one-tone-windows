@@ -1,5 +1,7 @@
 # DeepSeek Harness Windows 桌面主题首版
 
+[English](2026-11-29-deepseek-harness-desktop-theme-target.en.md)
+
 `deepseek-harness` 已纳入默认同步。2026-11-29 用户确认通过官方 Windows Desktop `0.2.2-rc.5` 的真实桌面验收。首版覆盖会话、侧栏、输入区和常用控件的浅深配色及实心外观。浏览器版、TUI、第三方桌面壳、壁纸、视频和透明度调节功能留在首版范围之外。 [ADR 0022](../adr/0022-deepseek-harness-theme-bundle.md)
 
 ## 用户流程

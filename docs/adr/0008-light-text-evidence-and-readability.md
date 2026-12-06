@@ -1,43 +1,45 @@
-# ADR 0008: Evidence-backed Light text readability
+# ADR 0008：基于证据的浅色文字可读性
 
-## Status
+[English](0008-light-text-evidence-and-readability.en.md)
 
-Accepted — 2026-08-03
+## 状态
 
-## Context
+已接受 — 2026-08-03
 
-Light themes can satisfy the existing numeric contrast checks while still looking blurry in real application screenshots. Existing Light themes show that readability depends on more than a shared foreground value:
+## 背景
 
-- dense reading text uses an opaque, low-chroma foreground;
-- inactive, placeholder and description text use separate weaker roles;
-- controls and selections define paired background/foreground fields;
-- syntax, ANSI and semantic state colors remain distinct from ordinary reading text.
+浅色主题可能通过现有的数值对比度检验，但在真实应用截图中仍然显得发虚模糊。既有浅色主题的实践表明，可读性并不只取决于单一的共享前景色：
 
-The current project already has a shared Palette seam and a versioned Field inventory, but it does not yet record enough evidence to distinguish a weak Palette role from an incorrect Target field mapping.
+- 密集阅读正文需要使用不透明、低彩度的前景色；
+- 非活动、占位符与说明性文字使用独立的弱化角色；
+- 控件与选区定义成对的背景/前景字段；
+- 语法、ANSI 与语义状态颜色应与普通阅读正文保持区分。
 
-## Decision
+项目虽已具备共享的 Palette 接缝与带版本标识的 Field inventory，但尚未记录足够证据来区分“Palette 角色偏弱”与“Target 字段映射有误”。
 
-1. Use a Field Evidence Matrix to record each relevant Color field's public meaning, Mode, state, adjacent background, evidence source and reference theme.
-2. Extend the existing Field inventory to carry that evidence and text classification; do not create a second independent field registry.
-3. Use installed-version built-in Light themes as the primary behavioral evidence, official schemas as the source of field meaning, and user themes only as supplementary evidence.
-4. Define Light Dense primary text as continuous-reading UI text: editor and terminal bodies, command output, panels, sidebars, tabs, menus, toolbars, browser text and Codex `ink`. Exclude syntax/ANSI semantic colors, selection, disabled, placeholder and status text.
-5. Reuse the existing `foreground` Visual role for Light Neutral primary text. Keep `background_foreground` for deep backgrounds and `muted_foreground` for secondary text; add a new Palette role only when evidence proves an independent semantic is required.
-6. Light Dense primary text must be opaque, low-chroma and at least `7:1` against its actual surface. Other ordinary/state text keeps the applicable `4.5:1` target; deep-background text keeps `7:1`.
-7. Diagnose at the smallest shared seam: fix the shared Light `foreground` generation when multiple Targets fail, then fix an individual Adapter mapping when one Target or field fails, and leave unverifiable private fields unsupported.
-8. Accept the change only when fixture checks and real Light screenshots both pass for all six Targets using representative Seeds `#10B981` and `#FFD700`.
+## 决策
 
-## Consequences
+1. 使用 Field Evidence Matrix 记录每个相关 Color field 的公开含义、Mode、状态、相邻背景、证据来源与参考主题。
+2. 扩展既有 Field inventory 以承载这些证据与文字分类，不另建第二套独立的字段注册表。
+3. 以已安装版本的内建浅色主题作为主要行为证据，以官方 Schema 作为字段含义来源，仅将用户主题作为补充参考。
+4. 将浅色 Dense primary text 界定为需要持续阅读的界面正文：编辑器与终端主体、命令输出、面板、侧栏、标签页、菜单、工具栏、浏览器文字以及 Codex `ink`。排除语法/ANSI 语义颜色、选区、禁用、占位符与状态文字。
+5. 复用既有 `foreground` Visual role 承担浅色 Neutral primary text。保留 `background_foreground` 用于深色背景、`muted_foreground` 用于次要文字；仅当证据表明需要独立语义时才新增 Palette 角色。
+6. 浅色 Dense primary text 必须不透明、低彩度，且与其实际表面对比度不低于 `7:1`。其他普通或状态文字维持适用的 `4.5:1` 标准；深色背景上的文字维持 `7:1`。
+7. 在最小共享接缝处定位并修复问题：当多个 Target 失败时修复共享浅色 `foreground` 生成逻辑；当单个 Target 或字段失败时修正对应 Adapter 映射；无法验证的私有字段保持不支持。
+8. 仅当夹具检查与真实浅色截图均在全部六个 Target 上使用代表性主色 `#10B981` 与 `#FFD700` 通过时，才算验收通过。
 
-- Light primary text becomes more readable without forcing Seed Color hue into every text field.
-- Adapter mappings become evidence-backed instead of relying on field-name similarity.
-- The Field inventory and Verify reports gain enough context to explain why a field uses a role and background pair.
-- Real screenshots remain a separate manual acceptance gate; passing fixtures alone is insufficient.
-- Some semantic and inactive text remains below the primary-text target by design.
+## 影响
 
-## Rejected alternatives
+- 浅色正文可读性显著提升，且无需把 Seed Color 色相强行塞入每个文字字段。
+- Adapter 映射转变为有据可依，不再仅凭字段名称相似性猜测。
+- Field inventory 与 Verify 报告获得足够上下文，能够解释某个字段为何采用特定角色与背景搭配。
+- 真实截图仍是独立的人工验收关卡；仅通过夹具测试不足以宣告完成。
+- 部分语义文字与非活动文字按设计保持在正文目标对比度以下。
 
-- Raising every text field to `7:1`, which would flatten semantic and state distinctions.
-- Copying colors directly from an existing theme, which would discard the user's Seed Color and Mode coherence.
-- Adding a new `neutral_foreground` role immediately, which duplicates the existing `foreground` seam before evidence requires it.
-- Patching each Adapter independently, which would leave shared Palette failures duplicated and inconsistent.
-- Treating private or undocumented fields as supported based on visual similarity alone.
+## 否决方案
+
+- 将所有文字字段统一拉高到 `7:1`：会抹平语义与状态层次。
+- 直接照搬既有主题色值：会丢弃用户的 Seed Color 与 Mode coherence。
+- 立即新增 `neutral_foreground` 角色：在证据要求之前会与既有 `foreground` 接缝重复。
+- 在每个 Adapter 中各自打补丁：会导致共享 Palette 问题在各处重复且不一致。
+- 仅凭视觉相似就将私有或未公开字段标记为受支持。

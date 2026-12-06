@@ -1,5 +1,7 @@
 # 六目标公开主题字段完整覆盖、实心外观与瘦身
 
+[English](2026-10-05-official-theme-coverage-and-slimming.en.md)
+
 ## Problem Statement
 
 One-Tone 用户希望以一个明确主色统一 Windows、Windows Terminal、VS Code、TRAE、ChatGPT App 和 Chrome，但当前插件的支持声明、实际生成字段与官方能力存在差异：

@@ -1,33 +1,16 @@
-# Domain docs
+# 领域文档
 
-This is a single-context repository. The root CONTEXT.md is the canonical domain glossary, serving the role called GLOSSARY.md by the engineering skills.
+[English](domain.en.md)
 
-## Before exploring
+`muzijin701/zen-one-tone-windows` 只有一个领域上下文。根目录[术语表](../../GLOSSARY.md)是领域术语的统一入口。
 
-1. Read the root CONTEXT.md.
-2. Read relevant files in docs/adr/.
-3. Read the relevant development specification in docs/specs/ when working on a request.
-4. Read docs/architecture.md or docs/testing.md when the task changes runtime boundaries or verification.
+## 探索前
 
-Use the terms defined in CONTEXT.md for issue titles, plans, hypotheses, tests and implementation discussion. If a needed term is missing or ambiguous, record the ambiguity for domain-modeling before inventing a synonym.
+1. 阅读[术语表](../../GLOSSARY.md)与相关 [ADR](../adr/README.md)。
+2. 按任务读取 [开发规格](../specs/)、[架构](../architecture.md)和[测试说明](../testing.md)。
 
-## Writing domain docs
+## 维护
 
-- Update resolved domain terms in CONTEXT.md, including when using domain-modeling or grill-with-docs. Use this existing glossary instead of creating a second GLOSSARY.md.
-- Keep terms and relationships in the glossary. Keep feature decisions and acceptance criteria in docs/specs/, module seams in docs/architecture.md, and verification contracts in docs/testing.md.
-- Record durable architectural decisions in numbered docs/adr/ files following docs/adr/README.md. Ordinary implementation changes do not need placeholder ADRs.
-- If a proposal contradicts an accepted ADR, name the conflict and the reason for reconsidering it instead of silently overriding the decision.
-
-## Layout
-
-~~~text
-CONTEXT.md                 # canonical domain glossary
-docs/
-  agents/                  # engineering-skill configuration
-  adr/                     # architecture decision records
-  specs/                   # development specifications
-  architecture.md          # implementation boundaries
-  testing.md               # verification contract
-~~~
-
-The current package boundary is intentional: each Skill owns its distributable runtime and the root project owns the test harness. Do not move runtime code merely to shorten the path.
+- 在 Issue、计划、测试和实现讨论中沿用术语表。遇到歧义先厘清边界，再同步更新[术语表](../../GLOSSARY.md)及对应英文版。
+- 开发规格记录需求和验收条件。架构记录模块和分发边界。测试说明记录验证契约。
+- 按 [ADR 索引](../adr/README.md)记录持久架构决策。改变已接受的决策时，说明冲突及重新考虑的理由。

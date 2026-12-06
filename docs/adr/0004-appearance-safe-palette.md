@@ -1,32 +1,34 @@
-# ADR 0004: Appearance-safe Palette generation
+# ADR 0004：外观安全 Palette 生成
 
-## Status
+[English](0004-appearance-safe-palette.en.md)
 
-Accepted — 2026-07-25
+## 状态
 
-## Context
+已接受 — 2026-07-25
 
-The existing Palette generator validates text contrast and region separation, but a high-saturation Seed Color can still produce an unpleasant result. Contrast repair may select pure black for Accent, Border or Surface roles, while the raw Seed Color may be used as a large background. A red input can therefore pass numerical validation and still produce a harsh red/black interface.
+## 背景
 
-## Decision
+现有 Palette 生成器会校验文字对比度与区域分离度，但高饱和度 Seed Color 仍可能产生刺眼的界面效果。对比度修复可能将 Accent、Border 或 Surface 角色直接回退为纯黑，而大面积背景也可能直接使用原始 Seed Color。因此，红色等输入即便通过了数值校验，仍可能生成观感生硬的红/黑界面。
 
-1. Seed Color is the immutable Theme anchor and Accent source, not a mandatory large-area Surface value.
-2. Large-area roles use low-chroma Tonal surfaces with explicit Light/Dark tone ladders.
-3. Accent retains the Seed Color hue within a bounded tolerance and adjusts lightness/chroma instead of falling back to black or white.
-4. Palette generation uses OKLCH/OKLab-style perceptual controls; WCAG relative luminance remains the independent readability check.
-5. Ordinary roles cannot use pure black or pure white as an unqualified contrast fallback.
-6. Target mappings must preserve the distinction between large surfaces, text, Accent and interactive states. Chrome tints cannot be fixed all-zero HSL values.
+## 决策
 
-## Consequences
+1. Seed Color 是不可变的 Theme anchor 与 Accent 来源，而不是强制用于大面积 Surface 的色值。
+2. 大面积角色使用带有明确浅/深明度阶梯的低彩度 Tonal surface。
+3. Accent 在有界容差内保留 Seed Color 色相，并通过调整明度与彩度满足要求，而非回退到纯黑或纯白。
+4. Palette 生成采用 OKLCH/OKLab 风格的感知控制；WCAG 相对亮度继续作为独立的可读性检验标准。
+5. 普通角色不得将纯黑或纯白作为无条件的对比度回退值。
+6. Target 映射必须保持大面积表面、文字、Accent 与交互状态之间的区分。Chrome 色调（tint）不得使用固定的全零 HSL 值。
 
-- Red and other extreme colors remain recognizable without covering the UI in raw saturated color.
-- Numerical contrast checks are complemented by explicit appearance constraints.
-- Existing Target mappings and tests need review because some currently assume `surface == Seed Color`.
-- The algorithm becomes more deliberate, but remains deterministic and dependency-light.
+## 影响
 
-## Rejected Alternatives
+- 红色及其他极端色相在保持可辨识度的同时，不会用原始高饱和颜色铺满整个界面。
+- 数值对比度校验得到明确外观约束的补充。
+- 现有 Target 映射与测试需要复查，因为其中部分假设了 `surface == Seed Color`。
+- 算法设计更加审慎，但依然保持确定性与低依赖。
 
-- Keeping raw Seed Color as every large Surface and accepting uncomfortable output.
-- Fixing every bad result in individual Adapters instead of correcting the shared Palette seam.
-- Using only black/white fallback because it maximizes contrast but destroys semantic color identity.
-- Replacing objective contrast checks with a subjective screenshot-only review.
+## 否决方案
+
+- 保留原始 Seed Color 作为所有大面积 Surface 并接受观感刺眼的输出。
+- 在各个 Adapter 中逐一修补不良结果，而不是修正共享的 Palette 接缝。
+- 仅使用黑/白回退：虽然能最大化对比度，但会破坏语义色彩身份。
+- 用主观的纯截图评审取代客观的对比度检验。
