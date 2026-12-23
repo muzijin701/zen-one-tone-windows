@@ -38,7 +38,7 @@ uv run --project plugin/skills/zen-one-tone-windows one-tone --help
 To debug the bundled launcher directly, run inside `plugin/skills/zen-one-tone-windows`:
 
 ~~~powershell
-python .\scripts\run_one_tone.py preview --seed-color '#22C55E'
+python .\scripts\run_one_tone.py preview --seed-color '#008000'
 ~~~
 
 See [testing](testing.en.md) for the boundary between automated tests and real desktop acceptance. Save your work before running a live Apply.

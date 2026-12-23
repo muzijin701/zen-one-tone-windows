@@ -19,7 +19,7 @@ disable-model-invocation: true
 
 - **第 1 轮（确定改动维度）**：询问本次想做什么——① 统一主题配色 ② 统一字体/字号/屏幕缩放 ③ 配色 + 字体/缩放一起改 ④ 回滚上一次修改。
 - **第 2 轮（按所选维度收集参数）**：
-  - 选了配色：确认主色（Seed Color，如 `#22C55E`）。
+  - 选了配色：确认主色（Seed Color，如 `#008000`）。
   - 选了字体/字号/缩放：按需确认正文无衬线字体（`--sans-font`）、代码等宽字体（`--mono-font`）、可选衬线字体（`--serif-font`）、正文/代码字号（`--ui-font-size` / `--code-font-size`）、Windows 文本/显示器缩放（`--windows-text-scale` / `--display-scale`），以及离散/缩放应用项（如 `--antigravity-font`）。
   - 范围：默认全部 11 个支持目标，或按用户指定的子集。
 
@@ -31,12 +31,12 @@ disable-model-invocation: true
 
 ```powershell
 # 一站式同步（Preview → Apply → Verify）
-python .\scripts\run_one_tone.py sync --seed-color '#22C55E'
+python .\scripts\run_one_tone.py sync --seed-color '#008000'
 python .\scripts\run_one_tone.py sync --sans-font 'Microsoft YaHei' --mono-font 'Cascadia Mono' --ui-font-size 16 --code-font-size 16
-python .\scripts\run_one_tone.py sync --seed-color '#22C55E' --sans-font 'Noto Sans SC' --mono-font 'Cascadia Mono' --ui-font-size 16 --code-font-size 16 --windows-text-scale 100 --display-scale 125 --antigravity-font system
+python .\scripts\run_one_tone.py sync --seed-color '#008000' --sans-font 'Noto Sans SC' --mono-font 'Cascadia Mono' --ui-font-size 16 --code-font-size 16 --windows-text-scale 100 --display-scale 125 --antigravity-font system
 
 # 仅预览（不写入任何配置）
-python .\scripts\run_one_tone.py preview --seed-color '#22C55E' --sans-font 'Microsoft YaHei'
+python .\scripts\run_one_tone.py preview --seed-color '#008000' --sans-font 'Microsoft YaHei'
 
 # 确认后应用已有 Plan / 只读验证 / 回滚最新事务
 python .\scripts\run_one_tone.py apply <plan_id> --confirm

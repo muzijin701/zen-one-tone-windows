@@ -52,3 +52,5 @@
 [ADR 0027](0027-continuous-seed-color-palette.md) 记录全 sRGB 连续配色、目标验收边界及旧 Plan／快照的兼容性切断。
 
 [ADR 0028](0028-decoupled-typography-and-non-admin-scaling.md) 记录解耦的字体/字号与免管理员显示缩放架构、全新对称 CLI、全部 11 个目标的排版与缩放边界、移除 `cursor`，以及 Chrome 一律不改写云端同步开关的本地化策略（取代 ADR 0020/0025 的同步开关自动修改）。
+
+[ADR 0029](0029-oklch-tonal-ramp-dual-mode-palette.md) 记录纯 OKLCH 现代微染色调阶梯双模式配色引擎（`oklch-tonal-ramp-v3`）、浅深自适应主强调色与自然彩度、移除遗留 HLS 固定冷蓝正文、语义色同色系安全微避让、二分求解提速及面向用户文档默认示例色改用标准绿 `#008000`。

@@ -26,8 +26,8 @@ from .storage import atomic_write_text, validate_safe_component
 from .typography import normalize_typography
 
 APPEARANCE_POLICY = {
-    "revision": "2026-12-23.v21",
-    "palette_algorithm": "continuous-srgb-v2",
+    "revision": "2026-12-23.v22",
+    "palette_algorithm": "oklch-tonal-ramp-v3",
     "windows.EnableTransparency": 0,
     "windows.taskbar_custom_mode": "shell_dark_preserve_app_mode",
     "windows.single_value_surfaces": "mode_independent_seed_derived_with_idesktopwallpaper",

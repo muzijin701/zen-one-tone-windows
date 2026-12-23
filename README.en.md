@@ -47,7 +47,7 @@ This Skill requires **explicit invocation**. Select it before sending your reque
 Tell the agent what you want to adjust (Seed Color, font families/sizes, Windows text/display scaling, or target scope); when details are missing, the agent asks step-by-step with recommended defaults:
 
 ```text
-Use $zen-one-tone-windows to unify my computer theme with green #22C55E, set UI sans font to Microsoft YaHei, mono font to Cascadia Mono, and font size to 16.
+Use $zen-one-tone-windows to unify my computer theme with green #008000, set UI sans font to Microsoft YaHei, mono font to Cascadia Mono, and font size to 16.
 ```
 
 ### Safe workflow and rollback

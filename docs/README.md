@@ -38,7 +38,7 @@ uv run --project plugin/skills/zen-one-tone-windows one-tone --help
 若要直接调试随包启动器，在 `plugin/skills/zen-one-tone-windows` 下运行：
 
 ~~~powershell
-python .\scripts\run_one_tone.py preview --seed-color '#22C55E'
+python .\scripts\run_one_tone.py preview --seed-color '#008000'
 ~~~
 
 见[测试说明](testing.md)区分自动测试与真实桌面验收；运行真实 Apply 前先保存工作。

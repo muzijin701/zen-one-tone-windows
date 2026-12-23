@@ -47,7 +47,7 @@ Codex 桌面端也可从插件目录添加市场。Antigravity 可运行 `agy pl
 直接告诉 Agent 你想调整的外观维度（主色、字体与字号、Windows 文本/显示器缩放，或作用范围）；信息不全时 Agent 会分步给出推荐选项向你确认：
 
 ```text
-使用 $zen-one-tone-windows，把我的电脑主题统一为绿色 #22C55E，正文无衬线字体设为 Microsoft YaHei，代码字体设为 Cascadia Mono，字号 16。
+使用 $zen-one-tone-windows，把我的电脑主题统一为绿色 #008000，正文无衬线字体设为 Microsoft YaHei，代码字体设为 Cascadia Mono，字号 16。
 ```
 
 ### 工作流与安全回滚

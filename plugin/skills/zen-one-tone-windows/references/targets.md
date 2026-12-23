@@ -18,7 +18,7 @@
 
 ## 字段清单与版本证据
 
-Field inventory `2026-12-23.v9` 与 Appearance policy `2026-12-23.v21` 随生成器共享显式字段映射，区分 `color`、`font`、`display_property` 和 `theme_structure`；能力状态为 `supported`、`unsupported`、`not-applicable`、`applied`、`verified` 或 `failed`。
+Field inventory `2026-12-23.v9` 与 Appearance policy `2026-12-23.v22` 随生成器共享显式字段映射，区分 `color`、`font`、`display_property` 和 `theme_structure`；能力状态为 `supported`、`unsupported`、`not-applicable`、`applied`、`verified` 或 `failed`。
 
 - 公开编辑器清单固定为 [vscode-docs commit 8889b05](https://github.com/microsoft/vscode-docs/blob/8889b0542cb2144fb53f5f53bd19c1395e2d9fa1/api/references/theme-color.md) 的 971 项，与 [1.107.1](https://github.com/microsoft/vscode/tree/1.107.1) / [1.140.0](https://github.com/microsoft/vscode/tree/1.140.0) 源码注册交集排除 2 项仅高对比度字段后生成 899 / 960 项。
 - 普通正文在实际背景达到 `7:1`，功能/语义/选中文字达到 `4.5:1`，交互边界达到 `3:1`，普通相邻区域目标 `1.2:1`。

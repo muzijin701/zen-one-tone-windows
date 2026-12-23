@@ -18,7 +18,7 @@ git diff --check
 
 - Palette 测试覆盖浅色和深色双模式、精确 Seed Color 锚点保留、区分的表面角色、被动区域分离以及交互边界分离。
 - 回归主色 `#608000`、`#608003` 与 `#6768DD` 通过 Plan 创建校验按钮文字对比度；中灰与单通道邻近色覆盖双模式下预测文字的稳定性、可读性与正文区分度。
-- Palette 测试还覆盖 appearance-safe Tonal surface、Theme anchor 色相保持、有界彩度、普通角色不无故坍缩为纯黑/纯白，以及红、黄、青与近黑等极端 Seed Color。
+- Palette 测试还覆盖纯 OKLCH 现代微染色调阶梯（`oklch-tonal-ramp-v3`，[ADR 0029](adr/0029-oklch-tonal-ramp-dual-mode-palette.md)）、Theme anchor 色相保持、标准绿 `#008000` 浅深自适应强调色与自然彩度、中性种子全部文字角色彻底纯中性（无 HLS 冷蓝偏色）、语义色同色系安全微避让，以及红、黄、青与近黑等极端 Seed Color。
 - Palette 与 Plan 测试同时验证 Mode coherence：显式浅/深 Accent 保持同一 Seed Color 身份，对应大面积角色的 OKLCH 明度差在 `0.75` 以内，普通表面不坍缩为近白/近黑，并拒绝不一致的持久化 Mode 配对。
 - 浅色模式密集正文使用不透明主文字角色，并在实际表面上达到 `7:1` 对比度；弱化、透明及语义状态颜色仅限次级或状态字段，在适用处沿用 `4.5:1` 目标。
 - Plan 测试覆盖双模式 Palette、字段能力预期、拒绝旧版 Appearance policy、冻结 Target 实例校验以及稳定的 Plan Hash。

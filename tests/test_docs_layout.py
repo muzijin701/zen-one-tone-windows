@@ -23,6 +23,7 @@ BILINGUAL_PAIRS = (
     ("docs/theme-field-coverage-evidence.md", "docs/theme-field-coverage-evidence.en.md"),
     ("docs/adr/README.md", "docs/adr/README.en.md"),
     ("docs/adr/0028-decoupled-typography-and-non-admin-scaling.md", "docs/adr/0028-decoupled-typography-and-non-admin-scaling.en.md"),
+    ("docs/adr/0029-oklch-tonal-ramp-dual-mode-palette.md", "docs/adr/0029-oklch-tonal-ramp-dual-mode-palette.en.md"),
     ("docs/specs/2026-12-23-typography-and-display-scaling.md", "docs/specs/2026-12-23-typography-and-display-scaling.en.md"),
     ("docs/agents/domain.md", "docs/agents/domain.en.md"),
     ("docs/agents/issue-tracker.md", "docs/agents/issue-tracker.en.md"),

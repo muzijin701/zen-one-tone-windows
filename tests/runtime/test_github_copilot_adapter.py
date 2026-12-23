@@ -108,7 +108,7 @@ def test_copilot_matching_scores_both_modes_and_avoids_forcing_warm_gray_to_oran
     palettes = generate_mode_palettes(seed)
     best, score = match_github_copilot_preset(seed, palettes=palettes)
     assert (best, score) == match_github_copilot_preset(seed)
-    assert best.name == "Monochrome Stone"
+    assert best.name == "Espresso"
     distances = preset_distances(palettes, best)
     assert set(distances) == {"light_surface", "dark_surface", "light_accent", "dark_accent"}
     assert score == sum(distances.values()) / 4
@@ -126,7 +126,7 @@ def test_distant_copilot_preset_does_not_snapshot_or_close_app_without_opt_in(tm
         data_db_path=db, process_probe=lambda: (probe_calls.append("probe") or ("stopped", "test")),
     )
     instance = {"github-copilot": adapter.target_instance()}
-    plan = create_plan("#FFFF00", ["github-copilot"], target_instances=instance)
+    plan = create_plan("#FF00FF", ["github-copilot"], target_instances=instance)
     details = plan.target_instances["github-copilot"]
     assert details["preset_outside_tolerance"] is True
     assert details["allow_distant_preset"] is False
@@ -137,7 +137,7 @@ def test_distant_copilot_preset_does_not_snapshot_or_close_app_without_opt_in(tm
     assert probe_calls == []
     assert db.read_bytes() == before
 
-    opted_in = create_plan("#FFFF00", ["github-copilot"], target_instances=instance, allow_distant_copilot_preset=True)
+    opted_in = create_plan("#FF00FF", ["github-copilot"], target_instances=instance, allow_distant_copilot_preset=True)
     path = save_plan(opted_in, tmp_path)
     loaded = load_plan(path.stem, tmp_path)
     assert loaded.target_instances["github-copilot"]["allow_distant_preset"] is True
