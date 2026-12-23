@@ -110,3 +110,34 @@ def test_github_copilot_inventory_marks_custom_seed_unsupported_and_preserves_a1
     assert fields["app_state.theme-settings-v2.state.highContrast"]["capability_status"] == "not-applicable"
     assert fields["app_state.theme-settings-v2.state.uiFontScale"]["capability_status"] == "not-applicable"
     assert fields["custom.seedPalette"]["capability_status"] == "unsupported"
+
+
+def test_all_default_targets_have_complete_inventory_metadata():
+    from one_tone.cli import DEFAULT_TARGETS
+    from one_tone.github_copilot_presets import GITHUB_COPILOT_CATALOG_VERSION, THEME_SETTINGS_VERSION
+    from one_tone.inventory import (
+        _BASELINES,
+        _EVIDENCE_SOURCES,
+        _REFERENCE_THEMES,
+        _SOURCES,
+        field_inventory_for,
+    )
+
+    for target in DEFAULT_TARGETS:
+        assert target in _SOURCES, target
+        assert target in _BASELINES, target
+        assert target in _REFERENCE_THEMES, target
+        assert target in _EVIDENCE_SOURCES, target
+        entries = field_inventory_for(target)
+        assert entries, target
+
+    copilot_entry = field_inventory_for("github-copilot")[0]
+    assert copilot_entry["official_source"] == f"verified-github-copilot-app-state-v{THEME_SETTINGS_VERSION}"
+    assert f"v{GITHUB_COPILOT_CATALOG_VERSION}" in copilot_entry["version_baseline"]
+    assert f"v{THEME_SETTINGS_VERSION}" in copilot_entry["version_baseline"]
+    assert f"v{GITHUB_COPILOT_CATALOG_VERSION}" in copilot_entry["evidence_source"]
+    assert f"v{THEME_SETTINGS_VERSION}" in copilot_entry["evidence_source"]
+
+    dsh_entry = field_inventory_for("deepseek-harness")[0]
+    assert "DeepSeek Harness" in dsh_entry["reference_theme"]
+    assert "DeepSeek Harness" in dsh_entry["evidence_source"]

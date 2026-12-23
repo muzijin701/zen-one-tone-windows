@@ -87,9 +87,11 @@ def test_changelog_matches_plugin_and_skill_versions():
     assert (ROOT / "LICENSE").is_file()
     manifest = json.loads((ROOT / "plugin/plugin.json").read_text(encoding="utf-8"))
     claude = json.loads((ROOT / "plugin/.claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    root_project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     runtime = tomllib.loads((ROOT / "plugin/skills/zen-one-tone-windows/pyproject.toml").read_text(encoding="utf-8"))
     version = manifest["version"]
     assert claude["version"] == version
+    assert root_project["project"]["version"] == version
     assert runtime["project"]["version"] == version
 
     heading_pattern = re.compile(rf"^## v{re.escape(version)} \(\d{{4}}-\d{{2}}-\d{{2}}\)$", re.MULTILINE)
@@ -133,3 +135,30 @@ def test_extract_release_notes_rejects_invalid_and_mismatched_tags(tmp_path):
     empty_changelog.write_text("# Changelog\n\n## [Unreleased]\n", encoding="utf-8")
     with pytest.raises(ValueError, match="must contain one nonempty section"):
         module.extract_version_notes(empty_changelog, "v0.2.0")
+
+
+def test_target_docs_and_evidence_match_runtime_metadata():
+    from one_tone.cli import DEFAULT_TARGETS
+    from one_tone.github_copilot_presets import GITHUB_COPILOT_CATALOG_VERSION, THEME_SETTINGS_VERSION
+    from one_tone.inventory import _INVENTORY_VERSION
+    from one_tone.plan import APPEARANCE_POLICY
+
+    targets_doc = (ROOT / "plugin/skills/zen-one-tone-windows/references/targets.md").read_text(encoding="utf-8")
+    assert f"`{_INVENTORY_VERSION}`" in targets_doc
+
+    skill_doc = (ROOT / "plugin/skills/zen-one-tone-windows/SKILL.md").read_text(encoding="utf-8")
+    for target in DEFAULT_TARGETS:
+        assert f"`{target}`" in skill_doc, f"SKILL.md missing default target {target}"
+    scope_section = skill_doc.split("## 已确认的主题字段开发范围", 1)[1]
+    assert "`deepseek-harness`" in scope_section
+
+    expected_policy = APPEARANCE_POLICY["revision"]
+    expected_copilot_version = f"v{GITHUB_COPILOT_CATALOG_VERSION}"
+    expected_copilot_schema = f"verified-github-copilot-app-state-v{THEME_SETTINGS_VERSION}"
+    for rel in ("docs/theme-field-coverage-evidence.md", "docs/theme-field-coverage-evidence.en.md"):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert expected_policy in text, f"{rel} missing policy {expected_policy}"
+        assert _INVENTORY_VERSION in text, f"{rel} missing inventory {_INVENTORY_VERSION}"
+        assert expected_copilot_version in text, f"{rel} missing Copilot {expected_copilot_version}"
+        assert expected_copilot_schema in text, f"{rel} missing Copilot schema {expected_copilot_schema}"
+        assert "DeepSeek Harness" in text, f"{rel} missing DeepSeek Harness"

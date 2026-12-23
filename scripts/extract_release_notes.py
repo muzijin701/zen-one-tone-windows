@@ -33,11 +33,11 @@ def build_release_notes(root: Path, tag: str) -> str:
         manifest = json.loads((root / path).read_text(encoding="utf-8"))
         if manifest.get("version") != tag[1:]:
             raise ValueError(f"{path} version must match {tag}")
-    runtime_path = "plugin/skills/zen-one-tone-windows/pyproject.toml"
-    with (root / runtime_path).open("rb") as file:
-        runtime = tomllib.load(file)
-    if runtime["project"].get("version") != tag[1:]:
-        raise ValueError(f"{runtime_path} version must match {tag}")
+    for toml_path in ("pyproject.toml", "plugin/skills/zen-one-tone-windows/pyproject.toml"):
+        with (root / toml_path).open("rb") as file:
+            project = tomllib.load(file)
+        if project["project"].get("version") != tag[1:]:
+            raise ValueError(f"{toml_path} version must match {tag}")
 
     chinese = extract_version_notes(root / "CHANGELOG.md", tag)
     english = extract_version_notes(root / "CHANGELOG.en.md", tag)

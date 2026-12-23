@@ -3,8 +3,8 @@ from __future__ import annotations
 from typing import Any
 
 from .dsh_theme import DSH_COLORS, DSH_INSTALL, DSH_MODE, DSH_SOLID, DSH_VERSION
-
 from .field_mappings import TERMINAL_APPEARANCE_FIELDS, VSCODE_FIELD_DATA, field_mappings_for, terminal_capabilities, vscode_capabilities
+from .github_copilot_presets import GITHUB_COPILOT_CATALOG_VERSION, THEME_SETTINGS_VERSION
 
 CHROME_ACCOUNT_THEME_SYNC = "sync.selected_types_per_account.<primary>.sync.themes"
 
@@ -162,7 +162,7 @@ _SOURCES = {
     "antigravity": "verified-antigravity-config-v1",
     "chrome": "verified-chrome-preferences-v1",
     "matlab": "verified-matlab-mlsettings-v1",
-    "github-copilot": "verified-github-copilot-app-state-v6",
+    "github-copilot": f"verified-github-copilot-app-state-v{THEME_SETTINGS_VERSION}",
     "deepseek-harness": "https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/ui-theme/src/styles/design-platform.css",
 }
 _BASELINES = {
@@ -175,7 +175,10 @@ _BASELINES = {
     "antigravity": "verified Antigravity 2.0 config.json and app_storage.json schema",
     "chrome": "Google Chrome Windows desktop Preferences (verified on Chrome 158)",
     "matlab": "MATLAB >= R2025a Web desktop (verified on R2026a matlab.mlsettings)",
-    "github-copilot": "GitHub Copilot desktop app v1.5.0 (59 bundled dual-mode presets; ~/.copilot/data.db app_state schema v6)",
+    "github-copilot": (
+        f"GitHub Copilot desktop app v{GITHUB_COPILOT_CATALOG_VERSION} "
+        f"(59 bundled dual-mode presets; ~/.copilot/data.db app_state schema v{THEME_SETTINGS_VERSION})"
+    ),
     "deepseek-harness": f"DeepSeek Harness Windows Desktop {DSH_VERSION}",
 }
 _INVENTORY_VERSION = "2026-12-04.v8"
@@ -191,6 +194,7 @@ _REFERENCE_THEMES = {
     "chrome": "Chrome built-in Material 3 dynamic theme (kTonalSpot, System scheme)",
     "matlab": "MATLAB R2026a built-in Light and Dark desktop color palettes",
     "github-copilot": "GitHub Copilot built-in 59-preset dual-mode catalog",
+    "deepseek-harness": f"DeepSeek Harness {DSH_VERSION} built-in Light and Dark UI themes",
 }
 _EVIDENCE_SOURCES = {
     "windows": "verified registry mechanism; high contrast uses official SPI_GETHIGHCONTRAST",
@@ -202,7 +206,14 @@ _EVIDENCE_SOURCES = {
     "antigravity": "verified Antigravity runtime config and storage schema",
     "chrome": "verified Chrome 158 Preferences runtime schema and Chromium ThemeService source",
     "matlab": "verified MATLAB R2026a mlsettings runtime schema and MathWorks matlab.colors docs",
-    "github-copilot": "verified GitHub Copilot v1.5.0 Tauri bundle and ~/.copilot/data.db app_state schema",
+    "github-copilot": (
+        f"verified GitHub Copilot v{GITHUB_COPILOT_CATALOG_VERSION} Tauri bundle "
+        f"and ~/.copilot/data.db app_state schema v{THEME_SETTINGS_VERSION}"
+    ),
+    "deepseek-harness": (
+        f"verified DeepSeek Harness Windows Desktop {DSH_VERSION} "
+        "design-platform CSS tokens and profile theme bundle"
+    ),
 }
 _LIST_SELECTION_FIELDS = frozenset({
     "list.activeselectionbackground",
