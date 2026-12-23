@@ -26,8 +26,8 @@ from .storage import atomic_write_text, validate_safe_component
 from .typography import normalize_typography
 
 APPEARANCE_POLICY = {
-    "revision": "2026-12-23.v23",
-    "palette_algorithm": "oklch-tonal-ramp-v3-crisp",
+    "revision": "2026-12-23.v24",
+    "palette_algorithm": "oklch-tonal-ramp-v4-tinted",
     "windows.EnableTransparency": 0,
     "windows.taskbar_custom_mode": "shell_dark_preserve_app_mode",
     "windows.single_value_surfaces": "mode_independent_seed_derived_with_idesktopwallpaper",
@@ -114,20 +114,6 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}-{now}-{uuid.uuid4().hex[:6]}"
 
 
-def copilot_preset_requires_opt_in(plan: Plan) -> bool:
-    """Closest Copilot preset is always applied automatically (reported as approximate/partial)."""
-    return False
-
-
-def copilot_preset_skip_message(plan: Plan) -> str:
-    instance = plan.target_instances["github-copilot"]
-    return (
-        f"GitHub Copilot kept its current theme: {instance['preset_name']!r} exceeds the preset distance limit "
-        f"(mean OKLab distance {instance['preset_score']:.3f}). "
-        "Review the candidate in Preview; use --allow-distant-copilot-preset for a new Plan only if acceptable."
-    )
-
-
 def create_plan(
     seed_color: str | None,
     targets: Iterable[str],
@@ -136,7 +122,6 @@ def create_plan(
     mode: str = "dark",
     target_instances: Mapping[str, Mapping[str, Any]] | None = None,
     *,
-    allow_distant_copilot_preset: bool = False,
     typography: Mapping[str, Any] | None = None,
 ) -> Plan:
     normalized_typography = normalize_typography(typography)

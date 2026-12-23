@@ -149,7 +149,7 @@ def test_copilot_matching_scores_both_modes_and_avoids_forcing_warm_gray_to_oran
     palettes = generate_mode_palettes(seed)
     best, score = match_github_copilot_preset(seed, palettes=palettes)
     assert (best, score) == match_github_copilot_preset(seed)
-    assert best.name == "Espresso"
+    assert best.name == "Tearout"
     distances = preset_distances(palettes, best)
     assert set(distances) == {"light_surface", "dark_surface", "light_accent", "dark_accent"}
     assert score == sum(distances.values()) / 4

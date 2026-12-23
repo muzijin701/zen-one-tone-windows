@@ -18,7 +18,7 @@ One-Tone 统一受支持 Windows 目标的配色、字体字号与免管理员�
 **Seed Color** 在主题强调和表面中保留的视觉身份，包含无彩色的中性与近中性色的细微色偏。
 
 **Tonal surface**  
-围绕 **Theme anchor** 的低彩度背景角色，按明度区分相邻区域。
+围绕 **Theme anchor** 的柔和显色背景角色，在浅色与深色模式下均保留清晰可辨的主题色感（不坍缩为近纯白或纯黑），并按明度区分相邻区域。
 
 **Mode-independent tonal surface**  
 与应用浅深模式无关的中深调 **Tonal surface**，用于 Windows 壁纸、桌面底色、非活动标题栏及 Antigravity Hub 启动兜底。
@@ -27,7 +27,7 @@ One-Tone 统一受支持 Windows 目标的配色、字体字号与免管理员�
 由宿主根据 **Seed Color** 和系统模式生成配色的主题。One-Tone 校验交给宿主的输入。
 
 **Preset-matched theme**  
-宿主内置预设中感知上最接近目标 **Palette** 的主题。超出容差需由用户明确接受。
+宿主内置预设中感知上最接近目标 **Palette** 的主题，始终自动选用最近预设并如实报告近似偏差与 `partial`。
 
 **Appearance-safe Palette**  
 满足正文 7:1、功能与语义文字 4.5:1、交互边界 3:1，同时保持层级、主题身份和状态可辨的 **Palette**。
@@ -176,10 +176,7 @@ Windows MATLAB Web 桌面的主题目标 `matlab`，覆盖内容和语法配色�
 独立 Windows 桌面端 `github.exe` 的主题目标 `github-copilot`，使用 **Preset-matched theme**。
 
 **Chrome desktop browser**  
-仅覆盖 Windows Google Chrome 的目标 `chrome`，为活动 Profile 设置 **Seed-driven native theme**。
-
-**Chrome theme sync isolation**  
-停用当前主账号或旧版全量同步 Profile 的主题同步，保留书签、密码和扩展等其他同步项。
+仅覆盖 Windows Google Chrome 的目标 `chrome`，在本地活动 Profile 设置 **Seed-driven native theme** 与网页字体，不修改云端同步开关。
 
 **Standard editor configuration priority**  
 VS Code 家族优先使用标准用户目录，并管理已发现的便携镜像的实例选择规则。

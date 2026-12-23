@@ -11,10 +11,7 @@ from typing import Any, Mapping
 
 from .adapters import AdapterResult, ThemeAdapter, UnsupportedAdapter
 from .inventory import inventory_groups, inventory_report
-from .plan import (
-    APPEARANCE_POLICY, Plan, PlanIntegrityError, compute_plan_hash,
-    copilot_preset_requires_opt_in, copilot_preset_skip_message,
-)
+from .plan import APPEARANCE_POLICY, Plan, PlanIntegrityError, compute_plan_hash
 from .storage import atomic_write_text, json_safe, validate_safe_component
 from .typography import target_has_typography_work
 

@@ -18,11 +18,11 @@
 
 ## 字段清单与版本证据
 
-Field inventory `2026-12-23.v10` 与 Appearance policy `2026-12-23.v23` 随生成器共享显式字段映射，区分 `color`、`font`、`display_property` 和 `theme_structure`；能力状态为 `supported`、`unsupported`、`not-applicable`、`applied`、`verified` 或 `failed`。
+Field inventory `2026-12-23.v10` 与 Appearance policy `2026-12-23.v24` 随生成器共享显式字段映射，区分 `color`、`font`、`display_property` 和 `theme_structure`；能力状态为 `supported`、`unsupported`、`not-applicable`、`applied`、`verified` 或 `failed`。
 
 - 公开编辑器清单固定为 [vscode-docs commit 8889b05](https://github.com/microsoft/vscode-docs/blob/8889b0542cb2144fb53f5f53bd19c1395e2d9fa1/api/references/theme-color.md) 的 971 项，与 [1.107.1](https://github.com/microsoft/vscode/tree/1.107.1) / [1.140.0](https://github.com/microsoft/vscode/tree/1.140.0) 源码注册交集排除 2 项仅高对比度字段后生成 899 / 960 项。
 - 普通正文在实际背景达到 `7:1`，功能/语义/选中文字达到 `4.5:1`，交互边界达到 `3:1`，普通相邻区域目标 `1.2:1`。
-- Chrome 属于基于 Google Chrome 158 实机采样与 Chromium `ThemeService` / `WebPreferences` 源码核查的 `verified-chrome-preferences-v1`；GitHub Copilot 桌面端覆盖 `v1.6.0`（`theme-settings-v2` v7）与 `v1.8.0`（`theme-app-state-v1`）；Windows 高对比度使用 [SPI_GETHIGHCONTRAST](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow)，多屏缩放使用非管理员 Win32 `DisplayConfigGetDeviceInfo(-3)` / `DisplayConfigSetDeviceInfo(-4)`。
+- Chrome 属于基于 Google Chrome 158 实机采样与 Chromium `ThemeService` / `WebPreferences` 源码核查的 `verified-chrome-preferences-v1`；GitHub Copilot 桌面端仅支持 `v1.8.0+`（`user_settings` + `app_state.theme-app-state-v1`，`verified-github-copilot-user-settings-v1`）；Windows 高对比度使用 [SPI_GETHIGHCONTRAST](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow)，多屏缩放使用非管理员 Win32 `DisplayConfigGetDeviceInfo(-3)` / `DisplayConfigSetDeviceInfo(-4)`。
 
 ## Terminal 门槛与诊断
 

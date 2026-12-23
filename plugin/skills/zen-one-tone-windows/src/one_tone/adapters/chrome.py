@@ -259,28 +259,6 @@ def _has_unmanaged_account_theme_conflict(payload: Mapping[str, Any]) -> bool:
     return False
 
 
-def _sync_isolation_mismatches(
-    payload: Mapping[str, Any], *, required: bool, sync_state: _ChromeSyncState
-) -> list[str]:
-    if sync_state.account_theme_path is not None:
-        _, value = _get_nested(payload, sync_state.account_theme_path)
-        return [] if value is False else [CHROME_ACCOUNT_THEME_SYNC]
-    if not required:
-        return ["theme sync enabled after Preview"] if _is_legacy_sync_active(payload) else []
-    sync = payload.get("sync")
-    if not isinstance(sync, Mapping):
-        sync = {}
-    mismatches: list[str] = []
-    if sync.get("keep_everything_synced") is not False:
-        mismatches.append("sync.keep_everything_synced")
-    if sync.get("themes") is not False:
-        mismatches.append("sync.themes")
-    dts = sync.get("data_type_status_for_sync_to_signin")
-    if isinstance(dts, Mapping) and "themes" in dts and dts.get("themes") is not False:
-        mismatches.append("sync.data_type_status_for_sync_to_signin.themes")
-    return mismatches
-
-
 def _has_unmanaged_account_webkit_conflict(payload: Mapping[str, Any]) -> bool:
     account_values = payload.get("account_values")
     if not isinstance(account_values, Mapping):

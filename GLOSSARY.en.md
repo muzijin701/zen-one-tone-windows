@@ -18,7 +18,7 @@ A set of **Visual role** colors derived from one **Seed Color**.
 The visual identity of the **Seed Color** in theme accents and surfaces, including neutrality or a near-neutral tint.
 
 **Tonal surface**  
-A low-chroma background role that reflects the **Theme anchor** and uses lightness to distinguish adjacent regions.
+A visibly tinted background role anchored to the **Theme anchor** that retains unmistakable theme color identity in both light and dark modes (without collapsing into near-white or near-black) and uses lightness to distinguish adjacent regions.
 
 **Mode-independent tonal surface**  
 A mid-dark **Tonal surface** independent of app mode, used for Windows wallpaper, desktop background, inactive title bars, and the Antigravity Hub startup fallback.
@@ -27,7 +27,7 @@ A mid-dark **Tonal surface** independent of app mode, used for Windows wallpaper
 A theme whose host derives its colors from a **Seed Color** and system mode. One-Tone verifies the inputs it supplies.
 
 **Preset-matched theme**  
-The host preset perceptually closest to the target **Palette**. A match outside tolerance requires explicit acceptance.
+The host preset perceptually closest to the target **Palette**, always selected automatically and reported honestly as approximate (`partial`).
 
 **Appearance-safe Palette**  
 A **Palette** that preserves visual hierarchy, theme identity, and distinct states while meeting 7:1 body text, 4.5:1 functional and semantic text, and 3:1 interactive boundary contrast.
@@ -176,10 +176,7 @@ The process of closing an app and confirming its exit before a protected write. 
 The `github-copilot` Target for the standalone Windows app `github.exe`, which uses a **Preset-matched theme**.
 
 **Chrome desktop browser**  
-The `chrome` Target for Google Chrome on Windows, which configures a **Seed-driven native theme** in the active profile.
-
-**Chrome theme sync isolation**  
-Disabling theme sync for the primary account or a legacy full-sync profile while preserving other sync types such as bookmarks, passwords, and extensions.
+The `chrome` Target for Google Chrome on Windows, which configures a local **Seed-driven native theme** and web typography in the active profile without mutating cloud sync toggles.
 
 **Standard editor configuration priority**  
 The VS Code family instance selection rule that prefers standard user directories and includes discovered portable mirrors.
