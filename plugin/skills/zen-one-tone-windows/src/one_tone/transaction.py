@@ -318,14 +318,6 @@ def apply_plan(
             partial = True
             unsuccessful_targets = True
             continue
-        if target == "github-copilot" and copilot_preset_requires_opt_in(plan):
-            store.append_operation(record, target, "detect", AdapterResult(
-                target, "skipped", False, False, copilot_preset_skip_message(plan), requires_user_action=True,
-                metadata={"target_instance": plan.target_instances[target]},
-            ))
-            partial = True
-            unsuccessful_targets = True
-            continue
         adapter = adapters.get(target, UnsupportedAdapter(target))
         target_backup = store.backup_path_for(record.id, target)
         detected = adapter.detect()

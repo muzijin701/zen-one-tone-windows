@@ -27,7 +27,7 @@ disable-model-invocation: true
 
 ### 2. 运行命令
 
-使用 Skill 目录内的启动器 `scripts/run_one_tone.py`（自动输出 JSON）：
+- 使用 Skill 目录内的启动器 `scripts/run_one_tone.py`（默认输出精简 JSON；传 `--verbose` 查看全量字段清单）：
 
 ```powershell
 # 一站式同步（Preview → Apply → Verify）
@@ -45,7 +45,7 @@ python .\scripts\run_one_tone.py rollback --latest
 ```
 
 - 用户仅要求预览时运行 `preview`，展示 `Plan ID` 与各目标状态，等待确认后再运行 `apply <plan_id> --confirm`。
-- GitHub Copilot 颜色预设偏差超限时默认跳过；仅在用户查看预览候选并明确接受后，用 `preview --seed-color ... --allow-distant-copilot-preset` 生成新 Plan 再应用。
+- GitHub Copilot（`>= v1.8.0`）始终自动选用 59 套内置预设中最接近的一项并如实报告 `partial` 与偏差；`--ui-font-size` / `--code-font-size` 统一按 CSS `px` 输入，`terminal` 与 `matlab` 自动换算为 `pt`（`16px → 12pt`）。
 - 需要缩小范围时传入 `--targets chrome,vscode,terminal`。
 
 ### 3. 汇报结果与安全边界

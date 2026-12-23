@@ -38,8 +38,7 @@ from .dsh_theme import DSH_BUNDLE_VERSION, DSH_INSTALL, DSH_MODE, theme_tokens
 from .inventory import inventory_groups
 from .palette import mode_independent_surface
 from .plan import (
-    Plan, PlanIntegrityError, copilot_preset_requires_opt_in, copilot_preset_skip_message,
-    create_plan, load_plan, save_plan,
+    Plan, PlanIntegrityError, create_plan, load_plan, save_plan,
 )
 from .storage import json_safe
 from .transaction import TransactionStatus, TransactionStore, apply_plan, verify_plan
@@ -55,7 +54,7 @@ def _default_runtime_dir() -> Path:
     return Path(__file__).resolve().parents[2] / ".one-tone"
 
 
-def _add_appearance_options(parser: argparse.ArgumentParser, *, include_distant_copilot: bool = False) -> None:
+def _add_appearance_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--seed-color", default=None, help="optional #RRGGBB seed color for theme palettes")
     parser.add_argument("--sans-font", default=None, help="UI/prose sans-serif font family")
     parser.add_argument("--mono-font", default=None, help="code/terminal monospace font family")
@@ -82,11 +81,6 @@ def _add_appearance_options(parser: argparse.ArgumentParser, *, include_distant_
         default=",".join(DEFAULT_TARGETS),
         help="comma-separated target names (default: all supported targets)",
     )
-    if include_distant_copilot:
-        parser.add_argument(
-            "--allow-distant-copilot-preset", action="store_true",
-            help="allow the closest Copilot preset even if Preview reports a large color deviation",
-        )
 
 
 def _typography_from_args(args: argparse.Namespace) -> dict[str, Any]:
@@ -112,7 +106,7 @@ def _build_parser() -> argparse.ArgumentParser:
     runtime_dir = _default_runtime_dir()
 
     preview = commands.add_parser("preview", help="generate a Plan without changing targets")
-    _add_appearance_options(preview, include_distant_copilot=True)
+    _add_appearance_options(preview)
     preview.add_argument("--plans-dir", type=Path, default=runtime_dir / "plans")
     preview.add_argument("--transactions-dir", type=Path, default=runtime_dir / "transactions")
     preview.add_argument("--state-dir", type=Path, default=runtime_dir / "state")
@@ -134,7 +128,7 @@ def _build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--output", choices=("human", "json"), default="human")
 
     sync = commands.add_parser("sync", help="run Preview, Apply, and Verify in one step")
-    _add_appearance_options(sync, include_distant_copilot=False)
+    _add_appearance_options(sync)
     sync.add_argument("--plans-dir", type=Path, default=runtime_dir / "plans")
     sync.add_argument("--transactions-dir", type=Path, default=runtime_dir / "transactions")
     sync.add_argument("--state-dir", type=Path, default=runtime_dir / "state")
@@ -450,21 +444,17 @@ def _preview(args: argparse.Namespace) -> int:
             )
     plan = create_plan(
         args.seed_color, targets, target_instances=target_instances,
-        allow_distant_copilot_preset=args.allow_distant_copilot_preset,
         typography=typography,
     )
     if plan.has_color and detected.get("github-copilot") and plan.target_instances["github-copilot"].get("preset_name"):
         result = detected["github-copilot"]
         instance = plan.target_instances["github-copilot"]
-        skip = copilot_preset_requires_opt_in(plan)
         detected["github-copilot"] = replace(
-            result, status="skipped" if skip else result.status,
-            message=copilot_preset_skip_message(plan) if skip else (
+            result,
+            message=(
                 f"Closest GitHub Copilot preset: {instance['preset_name']!r} "
                 f"(mean OKLab distance {instance['preset_score']:.3f}); approximate, rendering untested"
             ),
-            verified=False if skip else result.verified,
-            requires_user_action=skip,
             metadata={**result.metadata, "target_instance": instance},
         )
     path = save_plan(plan, args.plans_dir)

@@ -26,9 +26,22 @@ _TYPOGRAPHY_SETTINGS_KEYS = (
     "editor.fontSize",
     "terminal.integrated.fontFamily",
     "terminal.integrated.fontSize",
+    "debug.console.fontFamily",
     "debug.console.fontSize",
+    "markdown.preview.fontFamily",
     "markdown.preview.fontSize",
+    "scm.inputFontFamily",
     "scm.inputFontSize",
+    "chat.fontFamily",
+    "chat.fontSize",
+    "chat.editor.fontFamily",
+    "chat.editor.fontSize",
+    "notebook.markup.fontFamily",
+    "notebook.markup.fontSize",
+    "notebook.output.fontFamily",
+    "notebook.output.fontSize",
+    "editor.inlayHints.fontFamily",
+    "editor.inlineSuggest.fontFamily",
 )
 _ALL_SNAPSHOTTED_SETTINGS_KEYS = (*_MANAGED_SETTINGS_KEYS, *_TYPOGRAPHY_SETTINGS_KEYS)
 
@@ -37,19 +50,34 @@ def typography_settings_updates(plan: Plan) -> dict[str, Any]:
     if not plan.has_typography:
         return {}
     updates: dict[str, Any] = {}
+    if plan.typography.get("sans_font"):
+        sans = str(plan.typography["sans_font"])
+        updates["markdown.preview.fontFamily"] = sans
+        updates["scm.inputFontFamily"] = sans
+        updates["chat.fontFamily"] = sans
+        updates["notebook.markup.fontFamily"] = sans
     if plan.typography.get("mono_font"):
         mono = str(plan.typography["mono_font"])
         updates["editor.fontFamily"] = mono
         updates["terminal.integrated.fontFamily"] = mono
+        updates["debug.console.fontFamily"] = mono
+        updates["chat.editor.fontFamily"] = mono
+        updates["notebook.output.fontFamily"] = mono
+        updates["editor.inlayHints.fontFamily"] = mono
+        updates["editor.inlineSuggest.fontFamily"] = mono
     if plan.typography.get("code_font_size") is not None:
         code_size = int(plan.typography["code_font_size"])
         updates["editor.fontSize"] = code_size
         updates["terminal.integrated.fontSize"] = code_size
         updates["debug.console.fontSize"] = code_size
+        updates["chat.editor.fontSize"] = code_size
+        updates["notebook.output.fontSize"] = code_size
     if plan.typography.get("ui_font_size") is not None:
         ui_size = int(plan.typography["ui_font_size"])
         updates["markdown.preview.fontSize"] = ui_size
         updates["scm.inputFontSize"] = ui_size
+        updates["chat.fontSize"] = ui_size
+        updates["notebook.markup.fontSize"] = ui_size
     return updates
 
 

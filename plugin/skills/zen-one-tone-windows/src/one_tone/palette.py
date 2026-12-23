@@ -57,7 +57,7 @@ MODE_ACCENT_MAX_LIGHTNESS = 0.92
 MODE_ACCENT_LIGHTNESS_DELTA = 0.55
 MODE_TONAL_LIGHTNESS_DELTA = 0.75
 MODE_LIGHT_SURFACE_MAX_LUMINANCE = 0.995
-MODE_DARK_SURFACE_MIN_LUMINANCE = 0.005
+MODE_DARK_SURFACE_MIN_LUMINANCE = 0.002
 PREDICTION_MIN_CONTRAST = 4.5
 PREDICTION_MIN_DISTANCE = 0.20
 PREDICTION_MAX_CHROMA = 0.14
@@ -340,88 +340,88 @@ def _generate_palette(seed_color: str, mode: str) -> dict[str, str]:
     seed = _to_hex(parse_hex_color(seed_color))
     seed_lightness, seed_chroma, hue = _oklch_components(seed)
     tint = _seed_tint(seed_chroma)
-    fg_chroma = min(0.008, tint * 0.05)
+    fg_chroma = min(0.006, tint * 0.04)
     is_light = mode == "light"
 
-    # 1. Unified modern tinted OKLCH tonal ramp (aligned with Material 3 / Fluent 2)
+    # 1. Unified modern tinted OKLCH tonal ramp with crisp elevation contrast
     if is_light:
-        background = _oklch_color(hue, 0.908, min(0.024, tint * 0.16))
-        surface_subtle = _oklch_color(hue, 0.938, min(0.020, tint * 0.13))
-        surface = _oklch_color(hue, 0.966, min(0.014, tint * 0.09))
-        surface_raised = _oklch_color(hue, 0.992, min(0.008, tint * 0.05))
+        background = _oklch_color(hue, 0.885, min(0.026, tint * 0.17))
+        surface_subtle = _oklch_color(hue, 0.922, min(0.020, tint * 0.13))
+        surface = _oklch_color(hue, 0.956, min(0.014, tint * 0.09))
+        surface_raised = _oklch_color(hue, 0.990, min(0.008, tint * 0.05))
     else:
-        background = _oklch_color(hue, 0.180, min(0.022, tint * 0.15))
-        surface_subtle = _oklch_color(hue, 0.210, min(0.022, tint * 0.15))
-        surface = _oklch_color(hue, 0.242, min(0.020, tint * 0.14))
-        surface_raised = _oklch_color(hue, 0.280, min(0.022, tint * 0.15))
+        background = _oklch_color(hue, 0.145, min(0.020, tint * 0.14))
+        surface_subtle = _oklch_color(hue, 0.178, min(0.020, tint * 0.14))
+        surface = _oklch_color(hue, 0.210, min(0.018, tint * 0.13))
+        surface_raised = _oklch_color(hue, 0.255, min(0.022, tint * 0.15))
 
     # 2. Pure OKLCH foreground & muted foreground (strictly neutral on grays, subtle harmony on hues)
     background_foreground = _oklch_readable_foreground(
-        background, 7.0, hue, fg_chroma, prefer_light=not is_light, light_start=0.94, dark_start=0.20,
+        background, 7.0, hue, fg_chroma, prefer_light=not is_light, light_start=0.965, dark_start=0.14,
     )
     foreground = _oklch_readable_foreground(
-        surface, 7.0, hue, fg_chroma, prefer_light=not is_light, light_start=0.94, dark_start=0.20,
+        surface, 7.0, hue, fg_chroma, prefer_light=not is_light, light_start=0.970, dark_start=0.14,
     )
-    muted_chroma = min(0.018, tint * 0.14)
+    muted_chroma = min(0.018, tint * 0.13)
     muted_foreground = _solve_lightness_for_contrast(
-        hue, muted_chroma, surface, 4.8,
-        start_l=0.48 if is_light else 0.72,
-        darken=is_light, low=0.25, high=0.84,
+        hue, muted_chroma, surface, 6.0,
+        start_l=0.42 if is_light else 0.77,
+        darken=is_light, low=0.22, high=0.88,
     )
 
     # 3. Mode-adaptive accent with natural chroma preservation
     accent_chroma = min(0.23, tint * 1.05)
     if is_light:
         accent = _solve_lightness_for_contrast(
-            hue, accent_chroma, surface, 3.0,
-            start_l=0.44 + 0.11 * seed_lightness,
-            darken=True, low=0.28, high=0.62,
+            hue, accent_chroma, surface, 3.5,
+            start_l=0.43 + 0.10 * seed_lightness,
+            darken=True, low=0.28, high=0.60,
         )
         accent_foreground = _oklch_readable_foreground(
-            accent, 4.5, hue, fg_chroma * 0.5, prefer_light=True, light_start=0.975,
+            accent, 4.5, hue, fg_chroma * 0.5, prefer_light=True, light_start=0.985,
         )
         if contrast_ratio(accent_foreground, accent) < 4.5:
             accent = _solve_lightness_for_contrast(
                 hue, accent_chroma, "#FAFAFA", 4.6,
                 start_l=_oklch_components(accent)[0],
-                darken=True, low=0.25, high=0.58,
+                darken=True, low=0.25, high=0.56,
             )
             accent_foreground = _oklch_readable_foreground(
-                accent, 4.5, hue, fg_chroma * 0.5, prefer_light=True, light_start=0.975,
+                accent, 4.5, hue, fg_chroma * 0.5, prefer_light=True, light_start=0.985,
             )
     else:
         accent = _solve_lightness_for_contrast(
-            hue, accent_chroma, surface, 3.0,
-            start_l=0.67 + 0.11 * seed_lightness,
-            darken=False, low=0.60, high=0.84,
+            hue, accent_chroma, surface, 4.5,
+            start_l=0.69 + 0.10 * seed_lightness,
+            darken=False, low=0.62, high=0.86,
         )
         accent_foreground = _oklch_readable_foreground(
-            accent, 4.5, hue, fg_chroma * 0.5, prefer_light=False, dark_start=0.18,
+            accent, 4.5, hue, fg_chroma * 0.5, prefer_light=False, dark_start=0.14,
         )
 
     # 4. Accent text, selection, border, and prediction colors
     accent_text = _solve_lightness_for_contrast(
-        hue, min(0.18, tint * 1.15), surface, 4.5,
-        start_l=0.45 if is_light else 0.78,
+        hue, min(0.19, tint * 1.20), surface, 5.2,
+        start_l=0.43 if is_light else 0.80,
         darken=is_light, low=0.20, high=0.92,
     )
     selection_background = _solve_lightness_for_contrast(
-        hue, min(0.085, tint * 0.45), surface, 1.38,
-        start_l=0.84 if is_light else 0.35,
-        darken=is_light, low=0.28, high=0.88,
+        hue, min(0.095, tint * 0.50), surface, 1.85,
+        start_l=0.79 if is_light else 0.36,
+        darken=is_light, low=0.28, high=0.84,
     )
     selection_foreground = _oklch_readable_foreground(
-        selection_background, 4.5, hue, fg_chroma * 0.5, prefer_light=not is_light, light_start=0.96, dark_start=0.18,
+        selection_background, 4.5, hue, fg_chroma * 0.5, prefer_light=not is_light, light_start=0.97, dark_start=0.14,
     )
     border = _solve_lightness_for_contrast(
-        hue, min(0.042, tint * 0.25), surface, 1.28,
-        start_l=0.83 if is_light else 0.37,
-        darken=is_light, low=0.26, high=0.88,
+        hue, min(0.048, tint * 0.28), surface, 1.75,
+        start_l=0.77 if is_light else 0.38,
+        darken=is_light, low=0.28, high=0.82,
     )
     prediction_foreground = _solve_lightness_for_contrast(
-        (hue + 0.5) % 1.0, min(0.045, tint * 0.26), surface, PREDICTION_MIN_CONTRAST,
-        start_l=0.52 if is_light else 0.67,
-        darken=is_light, low=0.25, high=0.86,
+        (hue + 0.5) % 1.0, min(0.050, tint * 0.28), surface, 4.8,
+        start_l=0.48 if is_light else 0.70,
+        darken=is_light, low=0.24, high=0.86,
     )
 
     # 5. Harmonized semantic & syntax colors with continuous same-hue micro-disambiguation
@@ -433,14 +433,14 @@ def _generate_palette(seed_color: str, mode: str) -> dict[str, str]:
         delta = abs(_signed_hue_delta(base_hue, hue))
         l_nudge = (0.05 if is_light else -0.05) * max(0.0, 1.0 - delta / 0.08) * min(1.0, tint / 0.05)
         semantic_text[role] = _solve_lightness_for_contrast(
-            adjusted_hue, base_chroma, surface, 4.5,
-            start_l=(0.48 + l_nudge) if is_light else (0.76 + l_nudge),
-            darken=is_light, low=0.24, high=0.90,
+            adjusted_hue, base_chroma, surface, 5.2,
+            start_l=(0.45 + l_nudge) if is_light else (0.79 + l_nudge),
+            darken=is_light, low=0.24, high=0.92,
         )
 
-    error = _oklch_color(semantic_hues["error_text"], 0.58 if is_light else 0.68, 0.18)
-    warning = _oklch_color(semantic_hues["warning_text"], 0.66 if is_light else 0.76, 0.16)
-    success = _oklch_color(semantic_hues["success_text"], 0.56 if is_light else 0.68, 0.16)
+    error = _oklch_color(semantic_hues["error_text"], 0.56 if is_light else 0.68, 0.18)
+    warning = _oklch_color(semantic_hues["warning_text"], 0.64 if is_light else 0.76, 0.16)
+    success = _oklch_color(semantic_hues["success_text"], 0.54 if is_light else 0.68, 0.16)
 
     palette = {
         "background": background,

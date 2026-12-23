@@ -199,7 +199,10 @@ class DeepSeekHarnessAdapter:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if result.returncode != 0:
-            raise ValueError(f"DeepSeek Harness runtime command failed with exit code {result.returncode}")
+            detail = (result.stderr or result.stdout or b"").decode("utf-8", errors="replace").strip()
+            snippet = " | ".join(line.strip() for line in detail.splitlines() if line.strip())[:300]
+            suffix = f": {snippet}" if snippet else ""
+            raise ValueError(f"DeepSeek Harness runtime command failed with exit code {result.returncode}{suffix}")
         return result.stdout
 
     def _patch(self, profile: bytes | None, home: bytes | None, action="read", original=None) -> dict:

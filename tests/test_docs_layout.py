@@ -159,7 +159,7 @@ def test_target_docs_and_evidence_match_runtime_metadata():
 
     expected_policy = APPEARANCE_POLICY["revision"]
     expected_copilot_version = f"v{GITHUB_COPILOT_CATALOG_VERSION}"
-    expected_copilot_schema = f"verified-github-copilot-app-state-v{THEME_SETTINGS_VERSION}"
+    expected_copilot_schema = f"verified-github-copilot-user-settings-v{THEME_SETTINGS_VERSION}"
     for rel in ("docs/theme-field-coverage-evidence.md", "docs/theme-field-coverage-evidence.en.md"):
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert expected_policy in text, f"{rel} missing policy {expected_policy}"

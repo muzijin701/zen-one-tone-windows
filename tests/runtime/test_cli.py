@@ -487,24 +487,33 @@ def test_github_copilot_cli_preview_apply_verify_rollback_round_trip(tmp_path, c
     db_path.parent.mkdir(parents=True)
     initial_state = {
         "state": {
-            "themeName": "GitHub",
-            "mode": "dark",
-            "colorMode": "default",
-            "highContrast": False,
-            "colorVisionProfile": "none",
             "recentThemes": [],
             "codeFontScale": 100,
             "uiFontScale": 105,
-            "showPointerOnHover": False,
-            "terminalMode": "dark",
         },
-        "version": 7,
+        "version": 1,
     }
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute(
+            "CREATE TABLE user_settings ("
+            "kind TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, "
+            "revision INTEGER NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, "
+            "PRIMARY KEY (kind, name))"
+        )
+        for name, value in (
+            ("appearance.theme.name", "GitHub"),
+            ("appearance.theme.mode", "dark"),
+            ("appearance.terminal.mode", "dark"),
+        ):
+            conn.execute(
+                "INSERT INTO user_settings (kind, name, value, revision, updated_at, deleted) "
+                "VALUES ('settings', ?, ?, 1, '2026-12-23T09:00:00.000Z', 0)",
+                (name, json.dumps(value)),
+            )
         conn.execute("CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)")
         conn.execute(
             "INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
-            ("theme-settings-v2", json.dumps(initial_state), "2026-11-29T09:00:00.000Z"),
+            ("theme-app-state-v1", json.dumps(initial_state), "2026-12-23T09:00:00.000Z"),
         )
         conn.commit()
 
@@ -526,7 +535,7 @@ def test_github_copilot_cli_preview_apply_verify_rollback_round_trip(tmp_path, c
     plan_id = preview_payload["plan_id"]
     assert preview_payload["target_instances"]["github-copilot"]["preset_name"]
     assert "Closest GitHub Copilot preset:" in preview_payload["targets"][0]["message"]
-    assert preview_payload["target_instances"]["github-copilot"]["preset_outside_tolerance"] is False
+    assert preview_payload["target_instances"]["github-copilot"]["allow_distant_preset"] is True
 
     assert main([
         "apply", plan_id, "--confirm",
@@ -559,7 +568,11 @@ def test_github_copilot_cli_preview_apply_verify_rollback_round_trip(tmp_path, c
     assert rb_payload["status"] == "ROLLED_BACK"
 
     with contextlib.closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as conn:
-        restored = json.loads(conn.execute("SELECT value FROM app_state WHERE key = 'theme-settings-v2'").fetchone()[0])
-    assert restored["state"]["themeName"] == "GitHub"
-    assert restored["state"]["mode"] == "dark"
+        us = {
+            name: json.loads(value)
+            for name, value in conn.execute("SELECT name, value FROM user_settings WHERE kind = 'settings'").fetchall()
+        }
+        restored = json.loads(conn.execute("SELECT value FROM app_state WHERE key = 'theme-app-state-v1'").fetchone()[0])
+    assert us["appearance.theme.name"] == "GitHub"
+    assert us["appearance.theme.mode"] == "dark"
     assert restored["state"]["uiFontScale"] == 105

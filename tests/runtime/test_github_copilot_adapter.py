@@ -3,6 +3,7 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -11,27 +12,38 @@ from one_tone.adapters.github_copilot import (
     GITHUB_COPILOT_PRESETS,
     GITHUB_COPILOT_PRESETS_BY_NAME,
     GITHUB_COPILOT_SCHEMA_V1,
-    THEME_SETTINGS_KEY,
+    THEME_APP_STATE_KEY,
+    USER_SETTINGS_KIND,
     GitHubCopilotAdapter,
     discover_github_copilot_instance,
     match_github_copilot_preset,
 )
 from one_tone.palette import parse_hex_color
-from one_tone.plan import create_plan
+from one_tone.plan import create_plan, load_plan, save_plan
 from one_tone.transaction import TransactionStatus, TransactionStore, apply_plan
 
 
 def _create_copilot_db(
     db_path: Path,
     *,
-    theme_row: dict | None = None,
+    user_settings_rows: dict[str, Any] | None = None,
+    raw_user_setting: tuple[str, str] | None = None,
+    app_state_row: dict | None = None,
     first_paint_row: dict | None = None,
-    raw_theme_text: str | None = None,
+    raw_app_state_text: str | None = None,
+    include_user_settings: bool = True,
     include_app_state: bool = True,
     with_updated_at: bool = True,
 ) -> Path:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        if include_user_settings:
+            conn.execute(
+                "CREATE TABLE user_settings ("
+                "kind TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, "
+                "revision INTEGER NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, "
+                "PRIMARY KEY (kind, name))"
+            )
         if include_app_state:
             if with_updated_at:
                 conn.execute(
@@ -41,21 +53,35 @@ def _create_copilot_db(
                 conn.execute("CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         conn.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL)")
         conn.execute("INSERT INTO sessions (id, title) VALUES ('sess-1', 'Initial Session')")
-        if include_app_state and (raw_theme_text is not None or theme_row is not None):
-            payload = raw_theme_text if raw_theme_text is not None else json.dumps(theme_row)
+        if include_user_settings and user_settings_rows:
+            for name, value in user_settings_rows.items():
+                conn.execute(
+                    "INSERT INTO user_settings (kind, name, value, revision, updated_at, deleted) "
+                    "VALUES (?, ?, ?, 1, ?, 0)",
+                    (USER_SETTINGS_KIND, name, json.dumps(value), "2026-12-23T09:00:00.000Z"),
+                )
+        if include_user_settings and raw_user_setting is not None:
+            name, raw_text = raw_user_setting
+            conn.execute(
+                "INSERT INTO user_settings (kind, name, value, revision, updated_at, deleted) "
+                "VALUES (?, ?, ?, 1, ?, 0)",
+                (USER_SETTINGS_KIND, name, raw_text, "2026-12-23T09:00:00.000Z"),
+            )
+        if include_app_state and (raw_app_state_text is not None or app_state_row is not None):
+            payload = raw_app_state_text if raw_app_state_text is not None else json.dumps(app_state_row)
             if with_updated_at:
                 conn.execute(
                     "INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
-                    (THEME_SETTINGS_KEY, payload, "2026-11-29T09:00:00.000Z"),
+                    (THEME_APP_STATE_KEY, payload, "2026-12-23T09:00:00.000Z"),
                 )
             else:
-                conn.execute("INSERT INTO app_state (key, value) VALUES (?, ?)", (THEME_SETTINGS_KEY, payload))
+                conn.execute("INSERT INTO app_state (key, value) VALUES (?, ?)", (THEME_APP_STATE_KEY, payload))
         if include_app_state and first_paint_row is not None:
             payload = json.dumps(first_paint_row)
             if with_updated_at:
                 conn.execute(
                     "INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
-                    (FIRST_PAINT_KEY, payload, "2026-11-29T09:00:00.000Z"),
+                    (FIRST_PAINT_KEY, payload, "2026-12-23T09:00:00.000Z"),
                 )
             else:
                 conn.execute("INSERT INTO app_state (key, value) VALUES (?, ?)", (FIRST_PAINT_KEY, payload))
@@ -63,30 +89,45 @@ def _create_copilot_db(
     return db_path
 
 
-def _default_theme_row(**overrides) -> dict:
+def _default_user_settings(**overrides: Any) -> dict[str, Any]:
+    rows: dict[str, Any] = {
+        "appearance.theme.name": "GitHub",
+        "appearance.theme.mode": "dark",
+        "appearance.terminal.mode": "dark",
+        "appearance.theme.highContrast": True,
+        "appearance.theme.colorMode": "high-contrast",
+        "appearance.theme.colorVisionProfile": "deuteranopia",
+        "sessions.permissionMode": "ask",
+    }
+    rows.update(overrides)
+    return rows
+
+
+def _default_app_state(**overrides: Any) -> dict[str, Any]:
     state = {
-        "themeName": "GitHub",
-        "mode": "dark",
-        "colorMode": "high-contrast",
-        "highContrast": True,
-        "colorVisionProfile": "deuteranopia",
         "recentThemes": ["Nord Midnight"],
         "codeFontScale": 115,
         "uiFontScale": 110,
-        "showPointerOnHover": True,
-        "terminalMode": "dark",
     }
     state.update(overrides)
-    return {"state": state, "version": 7}
+    return {"state": state, "version": 1}
 
 
-def _read_db_rows(db_path: Path) -> tuple[dict | None, dict | None, list[tuple[str, str]]]:
+def _read_db_rows(db_path: Path) -> tuple[dict[str, Any], dict | None, dict | None, list[tuple[str, str]]]:
     with contextlib.closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as conn:
-        t_row = conn.execute("SELECT value FROM app_state WHERE key = ?", (THEME_SETTINGS_KEY,)).fetchone()
+        us_rows = {
+            name: json.loads(value)
+            for name, value in conn.execute(
+                "SELECT name, value FROM user_settings WHERE kind = ? AND deleted = 0",
+                (USER_SETTINGS_KIND,),
+            ).fetchall()
+        }
+        as_row = conn.execute("SELECT value FROM app_state WHERE key = ?", (THEME_APP_STATE_KEY,)).fetchone()
         fp_row = conn.execute("SELECT value FROM app_state WHERE key = ?", (FIRST_PAINT_KEY,)).fetchone()
         sessions = conn.execute("SELECT id, title FROM sessions ORDER BY id").fetchall()
     return (
-        json.loads(t_row[0]) if t_row else None,
+        us_rows,
+        json.loads(as_row[0]) if as_row else None,
         json.loads(fp_row[0]) if fp_row else None,
         sessions,
     )
@@ -116,36 +157,33 @@ def test_copilot_matching_scores_both_modes_and_avoids_forcing_warm_gray_to_oran
     assert score < sum(preset_distances(palettes, old_orange).values()) / 4
 
 
-def test_distant_copilot_preset_does_not_snapshot_or_close_app_without_opt_in(tmp_path):
-    from one_tone.plan import load_plan, save_plan
-
-    db = _create_copilot_db(tmp_path / "data.db", theme_row=_default_theme_row())
-    before = db.read_bytes()
-    probe_calls = []
+def test_distant_copilot_preset_always_applies_closest_preset_automatically(tmp_path):
+    db = _create_copilot_db(
+        tmp_path / "data.db",
+        user_settings_rows=_default_user_settings(),
+        app_state_row=_default_app_state(),
+    )
     adapter = GitHubCopilotAdapter(
-        data_db_path=db, process_probe=lambda: (probe_calls.append("probe") or ("stopped", "test")),
+        data_db_path=db,
+        process_probe=lambda: ("stopped", "test"),
     )
     instance = {"github-copilot": adapter.target_instance()}
     plan = create_plan("#FF00FF", ["github-copilot"], target_instances=instance)
     details = plan.target_instances["github-copilot"]
     assert details["preset_outside_tolerance"] is True
-    assert details["allow_distant_preset"] is False
-    store = TransactionStore(tmp_path / "transactions")
-    result = apply_plan(plan, {"github-copilot": adapter}, store, confirm=True)
-    assert [op["operation"] for op in result.results["github-copilot"]] == ["detect"]
-    assert result.results["github-copilot"][0]["status"] == "skipped"
-    assert probe_calls == []
-    assert db.read_bytes() == before
+    assert details["allow_distant_preset"] is True
 
-    opted_in = create_plan("#FF00FF", ["github-copilot"], target_instances=instance, allow_distant_copilot_preset=True)
-    path = save_plan(opted_in, tmp_path)
+    path = save_plan(plan, tmp_path)
     loaded = load_plan(path.stem, tmp_path)
-    assert loaded.target_instances["github-copilot"]["allow_distant_preset"] is True
     assert loaded.target_instances["github-copilot"]["preset_name"] == details["preset_name"]
+
+    store = TransactionStore(tmp_path / "transactions")
     result = apply_plan(loaded, {"github-copilot": adapter}, store, confirm=True)
     assert result.status == TransactionStatus.PARTIAL
-    assert probe_calls
-    assert _read_db_rows(db)[0]["state"]["themeName"] == details["preset_name"]
+    us_after, _, _, _ = _read_db_rows(db)
+    assert us_after["appearance.theme.name"] == details["preset_name"]
+    assert us_after["appearance.theme.mode"] == "system"
+    assert us_after["appearance.terminal.mode"] == "system"
 
 
 def test_discovery_precedence_and_fail_closed_validation(tmp_path, monkeypatch):
@@ -153,23 +191,40 @@ def test_discovery_precedence_and_fail_closed_validation(tmp_path, monkeypatch):
     monkeypatch.setenv("ONE_TONE_GITHUB_COPILOT_DATA_DB", str(missing))
     assert discover_github_copilot_instance(userprofile=tmp_path)["status"] == "skipped"
 
-    no_table = _create_copilot_db(tmp_path / "no-table.db", include_app_state=False)
-    monkeypatch.setenv("ONE_TONE_GITHUB_COPILOT_DATA_DB", str(no_table))
+    # Legacy v1.6.0 database (missing user_settings table) is skipped fail-closed
+    legacy_db = _create_copilot_db(
+        tmp_path / "legacy-v16.db",
+        include_user_settings=False,
+        include_app_state=True,
+        app_state_row={"state": {}, "version": 7},
+    )
+    monkeypatch.setenv("ONE_TONE_GITHUB_COPILOT_DATA_DB", str(legacy_db))
     assert discover_github_copilot_instance()["status"] == "skipped"
 
-    bad_ver = _create_copilot_db(tmp_path / "bad-ver.db", theme_row={"state": {}, "version": 6})
+    no_app_state = _create_copilot_db(tmp_path / "no-app-state.db", include_app_state=False)
+    monkeypatch.setenv("ONE_TONE_GITHUB_COPILOT_DATA_DB", str(no_app_state))
+    assert discover_github_copilot_instance()["status"] == "skipped"
+
+    bad_ver = _create_copilot_db(tmp_path / "bad-ver.db", app_state_row={"state": {}, "version": 2})
     monkeypatch.setenv("ONE_TONE_GITHUB_COPILOT_DATA_DB", str(bad_ver))
     assert discover_github_copilot_instance()["status"] == "skipped"
 
-    bad_json = _create_copilot_db(tmp_path / "bad-json.db", raw_theme_text="{broken")
-    monkeypatch.setenv("ONE_TONE_GITHUB_COPILOT_DATA_DB", str(bad_json))
+    bad_app_json = _create_copilot_db(tmp_path / "bad-app-json.db", raw_app_state_text="{broken")
+    monkeypatch.setenv("ONE_TONE_GITHUB_COPILOT_DATA_DB", str(bad_app_json))
+    assert discover_github_copilot_instance()["status"] == "skipped"
+
+    bad_us_json = _create_copilot_db(
+        tmp_path / "bad-us-json.db",
+        raw_user_setting=("appearance.theme.name", "{broken"),
+    )
+    monkeypatch.setenv("ONE_TONE_GITHUB_COPILOT_DATA_DB", str(bad_us_json))
     assert discover_github_copilot_instance()["status"] == "skipped"
 
     # Precedence: explicit > ONE_TONE_GITHUB_COPILOT_DATA_DB > COPILOT_HOME > USERPROFILE/.copilot
-    home_db = _create_copilot_db(tmp_path / "home" / ".copilot" / "data.db", theme_row=_default_theme_row())
-    ch_db = _create_copilot_db(tmp_path / "copilot_home" / "data.db", theme_row=_default_theme_row())
-    env_db = _create_copilot_db(tmp_path / "env.db", theme_row=_default_theme_row())
-    exp_db = _create_copilot_db(tmp_path / "explicit.db", theme_row=_default_theme_row())
+    home_db = _create_copilot_db(tmp_path / "home" / ".copilot" / "data.db", user_settings_rows=_default_user_settings())
+    ch_db = _create_copilot_db(tmp_path / "copilot_home" / "data.db", user_settings_rows=_default_user_settings())
+    env_db = _create_copilot_db(tmp_path / "env.db", user_settings_rows=_default_user_settings())
+    exp_db = _create_copilot_db(tmp_path / "explicit.db", user_settings_rows=_default_user_settings())
 
     monkeypatch.setenv("COPILOT_HOME", str(ch_db.parent))
     monkeypatch.setenv("ONE_TONE_GITHUB_COPILOT_DATA_DB", str(env_db))
@@ -184,7 +239,8 @@ def test_discovery_precedence_and_fail_closed_validation(tmp_path, monkeypatch):
 def test_detect_snapshot_apply_verify_rollback_round_trip(tmp_path):
     db_path = _create_copilot_db(
         tmp_path / "data.db",
-        theme_row=_default_theme_row(imageTheme={"source": "fixture-wallpaper"}),
+        user_settings_rows=_default_user_settings(),
+        app_state_row=_default_app_state(),
         first_paint_row={"mode": "dark", "tone": "dark", "color": [13, 17, 23, 255]},
     )
     adapter = GitHubCopilotAdapter(
@@ -197,9 +253,14 @@ def test_detect_snapshot_apply_verify_rollback_round_trip(tmp_path):
     assert detected.metadata["preset_approximated"] is True
     assert detected.metadata["rendering_verification"] == "untested"
 
-    plan = create_plan("#22C55E", ["github-copilot"], target_instances={"github-copilot": adapter.target_instance()})
+    plan = create_plan(
+        "#008000",
+        ["github-copilot"],
+        typography={"mono_font": "Maple Mono NF CN"},
+        target_instances={"github-copilot": adapter.target_instance()},
+    )
     matched_name = plan.target_instances["github-copilot"]["preset_name"]
-    assert matched_name == match_github_copilot_preset("#22C55E")[0].name
+    assert matched_name == match_github_copilot_preset("#008000")[0].name
 
     store = TransactionStore(tmp_path / "transactions")
     record = apply_plan(plan, {"github-copilot": adapter}, store, confirm=True)
@@ -211,20 +272,20 @@ def test_detect_snapshot_apply_verify_rollback_round_trip(tmp_path):
     assert verify_op["verified"] is True
     assert verify_op["metadata"]["matched_preset"] == matched_name
 
-    theme_after, fp_after, sessions_after = _read_db_rows(db_path)
-    assert theme_after["version"] == 7
-    assert theme_after["state"]["themeName"] == matched_name
-    assert theme_after["state"]["mode"] == "system"
-    assert theme_after["state"]["terminalMode"] == "system"
+    us_after, as_after, fp_after, sessions_after = _read_db_rows(db_path)
+    assert us_after["appearance.theme.name"] == matched_name
+    assert us_after["appearance.theme.mode"] == "system"
+    assert us_after["appearance.terminal.mode"] == "system"
+    assert us_after["terminal.fontFamily"] == "Maple Mono NF CN"
     # Preserved preferences & unrelated sessions table
-    assert theme_after["state"]["imageTheme"] == {"source": "fixture-wallpaper"}
-    assert theme_after["state"]["highContrast"] is True
-    assert theme_after["state"]["colorMode"] == "high-contrast"
-    assert theme_after["state"]["colorVisionProfile"] == "deuteranopia"
-    assert theme_after["state"]["uiFontScale"] == 110
-    assert theme_after["state"]["codeFontScale"] == 115
-    assert theme_after["state"]["showPointerOnHover"] is True
-    assert theme_after["state"]["recentThemes"] == ["Nord Midnight"]
+    assert us_after["appearance.theme.highContrast"] is True
+    assert us_after["appearance.theme.colorMode"] == "high-contrast"
+    assert us_after["appearance.theme.colorVisionProfile"] == "deuteranopia"
+    assert us_after["sessions.permissionMode"] == "ask"
+    assert as_after["version"] == 1
+    assert as_after["state"]["uiFontScale"] == 110
+    assert as_after["state"]["codeFontScale"] == 115
+    assert as_after["state"]["recentThemes"] == ["Nord Midnight"]
     assert fp_after == {"mode": "system", "tone": "light", "color": [*parse_hex_color(plan.target_instances["github-copilot"]["light_bg"]), 255]}
     assert sessions_after == [("sess-1", "Initial Session")]
 
@@ -240,70 +301,102 @@ def test_detect_snapshot_apply_verify_rollback_round_trip(tmp_path):
 
     # Simulate post-Apply user edits to preserved prefs and unrelated sessions table
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
-        theme_after["state"]["uiFontScale"] = 125
-        theme_after["state"]["highContrast"] = False
-        conn.execute("UPDATE app_state SET value = ? WHERE key = ?", (json.dumps(theme_after), THEME_SETTINGS_KEY))
+        as_after["state"]["uiFontScale"] = 125
+        conn.execute("UPDATE app_state SET value = ? WHERE key = ?", (json.dumps(as_after), THEME_APP_STATE_KEY))
+        conn.execute(
+            "UPDATE user_settings SET value = ? WHERE kind = ? AND name = ?",
+            (json.dumps(False), USER_SETTINGS_KIND, "appearance.theme.highContrast"),
+        )
+        conn.execute(
+            "UPDATE user_settings SET value = ? WHERE kind = ? AND name = ?",
+            (json.dumps("auto"), USER_SETTINGS_KIND, "sessions.permissionMode"),
+        )
         conn.execute("INSERT INTO sessions (id, title) VALUES ('sess-2', 'Post-Apply Session')")
         conn.commit()
 
     rb_record = store.rollback(record.id, {"github-copilot": GitHubCopilotAdapter(data_db_path=db_path, process_probe=lambda: ("stopped", "test"))})
     assert rb_record.status == TransactionStatus.ROLLED_BACK
 
-    theme_rb, fp_rb, sessions_rb = _read_db_rows(db_path)
-    assert theme_rb["state"]["themeName"] == "GitHub"
-    assert theme_rb["state"]["mode"] == "dark"
-    assert theme_rb["state"]["terminalMode"] == "dark"
+    us_rb, as_rb, fp_rb, sessions_rb = _read_db_rows(db_path)
+    assert us_rb["appearance.theme.name"] == "GitHub"
+    assert us_rb["appearance.theme.mode"] == "dark"
+    assert us_rb["appearance.terminal.mode"] == "dark"
+    assert "terminal.fontFamily" not in us_rb
     # Post-Apply edits and business rows preserved!
-    assert theme_rb["state"]["uiFontScale"] == 125
-    assert theme_rb["state"]["highContrast"] is False
+    assert us_rb["appearance.theme.highContrast"] is False
+    assert us_rb["sessions.permissionMode"] == "auto"
+    assert as_rb["state"]["uiFontScale"] == 125
     assert fp_rb == {"mode": "dark", "tone": "dark", "color": [13, 17, 23, 255]}
     assert sessions_rb == [("sess-1", "Initial Session"), ("sess-2", "Post-Apply Session")]
 
 
-def test_missing_theme_row_is_inserted_on_apply_and_deleted_on_rollback(tmp_path, monkeypatch):
-    monkeypatch.setattr("one_tone.adapters.github_copilot._installed_theme_schema", lambda: 7)
-    db_path = _create_copilot_db(tmp_path / "fresh.db", theme_row=None, first_paint_row=None, with_updated_at=False)
+def test_missing_rows_inserted_on_apply_and_deleted_on_rollback(tmp_path):
+    db_path = _create_copilot_db(
+        tmp_path / "fresh.db",
+        user_settings_rows=None,
+        app_state_row=None,
+        first_paint_row=None,
+        with_updated_at=False,
+    )
     adapter = GitHubCopilotAdapter(data_db_path=db_path, app_mode="dark", process_probe=lambda: ("stopped", "test"))
-    plan = create_plan("#0EA5E9", ["github-copilot"], target_instances={"github-copilot": adapter.target_instance()})
+    plan = create_plan(
+        "#0EA5E9",
+        ["github-copilot"],
+        typography={"mono_font": "Cascadia Mono", "copilot_ui_scale": 115, "copilot_code_scale": 105},
+        target_instances={"github-copilot": adapter.target_instance()},
+    )
     store = TransactionStore(tmp_path / "transactions")
 
     record = apply_plan(plan, {"github-copilot": adapter}, store, confirm=True)
     assert record.status == TransactionStatus.PARTIAL
-    theme_after, fp_after, _ = _read_db_rows(db_path)
-    assert theme_after["version"] == 7
-    assert theme_after["state"]["themeName"] == plan.target_instances["github-copilot"]["preset_name"]
-    assert theme_after["state"]["mode"] == "system"
+    us_after, as_after, fp_after, _ = _read_db_rows(db_path)
+    assert us_after["appearance.theme.name"] == plan.target_instances["github-copilot"]["preset_name"]
+    assert us_after["appearance.theme.mode"] == "system"
+    assert us_after["appearance.terminal.mode"] == "system"
+    assert us_after["terminal.fontFamily"] == "Cascadia Mono"
+    assert as_after["version"] == 1
+    assert as_after["state"]["uiFontScale"] == 115
+    assert as_after["state"]["codeFontScale"] == 105
     assert fp_after == {"mode": "system", "tone": "dark", "color": [*parse_hex_color(plan.target_instances["github-copilot"]["dark_bg"]), 255]}
 
     rb = store.rollback(record.id, {"github-copilot": adapter})
     assert rb.status == TransactionStatus.ROLLED_BACK
-    theme_rb, fp_rb, sessions_rb = _read_db_rows(db_path)
-    assert theme_rb is None
+    us_rb, as_rb, fp_rb, sessions_rb = _read_db_rows(db_path)
+    assert us_rb == {}
+    assert as_rb is None
     assert fp_rb is None
     assert sessions_rb == [("sess-1", "Initial Session")]
 
 
 def test_verify_detects_drift_and_post_plan_corruption(tmp_path):
-    db_path = _create_copilot_db(tmp_path / "data.db", theme_row=_default_theme_row())
+    db_path = _create_copilot_db(
+        tmp_path / "data.db",
+        user_settings_rows=_default_user_settings(),
+        app_state_row=_default_app_state(),
+    )
     adapter = GitHubCopilotAdapter(data_db_path=db_path, app_mode="dark", process_probe=lambda: ("stopped", "test"))
-    plan = create_plan("#22C55E", ["github-copilot"], target_instances={"github-copilot": adapter.target_instance()})
+    plan = create_plan("#008000", ["github-copilot"], target_instances={"github-copilot": adapter.target_instance()})
     store = TransactionStore(tmp_path / "transactions")
     apply_plan(plan, {"github-copilot": adapter}, store, confirm=True)
 
-    # Drift themeName
+    # Drift appearance.theme.name
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
-        row = json.loads(conn.execute("SELECT value FROM app_state WHERE key = ?", (THEME_SETTINGS_KEY,)).fetchone()[0])
-        row["state"]["themeName"] = "GitHub"
-        conn.execute("UPDATE app_state SET value = ? WHERE key = ?", (json.dumps(row), THEME_SETTINGS_KEY))
+        conn.execute(
+            "UPDATE user_settings SET value = ? WHERE kind = ? AND name = ?",
+            (json.dumps("GitHub"), USER_SETTINGS_KIND, "appearance.theme.name"),
+        )
         conn.commit()
     drifted = GitHubCopilotAdapter(target_instance=plan.target_instances["github-copilot"]).verify(plan)
     assert drifted.status == "failed"
     assert drifted.verified is False
-    assert "themeName" in drifted.message
+    assert "appearance.theme.name" in drifted.message
 
     # Corrupt JSON after Plan lock -> Verify must report failed, not skipped
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
-        conn.execute("UPDATE app_state SET value = '{bad-json' WHERE key = ?", (THEME_SETTINGS_KEY,))
+        conn.execute(
+            "UPDATE user_settings SET value = '{bad-json' WHERE kind = ? AND name = ?",
+            (USER_SETTINGS_KIND, "appearance.theme.name"),
+        )
         conn.commit()
     corrupted = GitHubCopilotAdapter(target_instance=plan.target_instances["github-copilot"]).verify(plan)
     assert corrupted.status == "failed"
@@ -311,7 +404,11 @@ def test_verify_detects_drift_and_post_plan_corruption(tmp_path):
 
 
 def test_managed_process_shutdown_and_fail_closed_guards(tmp_path):
-    db_path = _create_copilot_db(tmp_path / "data.db", theme_row=_default_theme_row())
+    db_path = _create_copilot_db(
+        tmp_path / "data.db",
+        user_settings_rows=_default_user_settings(),
+        app_state_row=_default_app_state(),
+    )
     state = {"running": True}
 
     def probe():
@@ -322,7 +419,7 @@ def test_managed_process_shutdown_and_fail_closed_guards(tmp_path):
         return True, "closed gracefully"
 
     adapter = GitHubCopilotAdapter(data_db_path=db_path, app_mode="dark", process_probe=probe, process_closer=closer)
-    plan = create_plan("#22C55E", ["github-copilot"], target_instances={"github-copilot": adapter.target_instance()})
+    plan = create_plan("#008000", ["github-copilot"], target_instances={"github-copilot": adapter.target_instance()})
     store = TransactionStore(tmp_path / "transactions")
     record = apply_plan(plan, {"github-copilot": adapter}, store, confirm=True)
     assert record.status == TransactionStatus.PARTIAL
@@ -360,31 +457,45 @@ def test_managed_process_shutdown_and_fail_closed_guards(tmp_path):
 
 
 def test_concurrent_snapshot_change_aborts_before_write(tmp_path):
-    db_path = _create_copilot_db(tmp_path / "data.db", theme_row=_default_theme_row())
+    db_path = _create_copilot_db(
+        tmp_path / "data.db",
+        user_settings_rows=_default_user_settings(),
+        app_state_row=_default_app_state(),
+    )
     adapter = GitHubCopilotAdapter(data_db_path=db_path, app_mode="dark", process_probe=lambda: ("stopped", "test"))
-    plan = create_plan("#22C55E", ["github-copilot"], target_instances={"github-copilot": adapter.target_instance()})
+    plan = create_plan("#008000", ["github-copilot"], target_instances={"github-copilot": adapter.target_instance()})
     backup_dir = tmp_path / "backup"
     assert adapter.snapshot(backup_dir).status == "ok"
 
     # Modify row concurrently between Snapshot and Apply
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
-        modified = _default_theme_row(themeName="Tokyo Night")
-        conn.execute("UPDATE app_state SET value = ? WHERE key = ?", (json.dumps(modified), THEME_SETTINGS_KEY))
+        conn.execute(
+            "UPDATE user_settings SET value = ?, revision = revision + 1 WHERE kind = ? AND name = ?",
+            (json.dumps("Tokyo Night"), USER_SETTINGS_KIND, "appearance.theme.name"),
+        )
         conn.commit()
 
     aborted = adapter.apply_with_backup(plan, backup_dir)
     assert aborted.status == "failed"
     assert aborted.changed is False
     assert aborted.metadata["aborted_before_write"] is True
-    theme_now, _, _ = _read_db_rows(db_path)
-    assert theme_now["state"]["themeName"] == "Tokyo Night"
+    us_now, _, _, _ = _read_db_rows(db_path)
+    assert us_now["appearance.theme.name"] == "Tokyo Night"
 
 
 def test_rollback_rejects_mismatched_adapter_path_or_symlink(tmp_path):
-    db_path = _create_copilot_db(tmp_path / "data.db", theme_row=_default_theme_row())
-    other_db = _create_copilot_db(tmp_path / "other.db", theme_row=_default_theme_row())
+    db_path = _create_copilot_db(
+        tmp_path / "data.db",
+        user_settings_rows=_default_user_settings(),
+        app_state_row=_default_app_state(),
+    )
+    other_db = _create_copilot_db(
+        tmp_path / "other.db",
+        user_settings_rows=_default_user_settings(),
+        app_state_row=_default_app_state(),
+    )
     adapter = GitHubCopilotAdapter(data_db_path=db_path, app_mode="dark", process_probe=lambda: ("stopped", "test"))
-    plan = create_plan("#22C55E", ["github-copilot"], target_instances={"github-copilot": adapter.target_instance()})
+    plan = create_plan("#008000", ["github-copilot"], target_instances={"github-copilot": adapter.target_instance()})
     store = TransactionStore(tmp_path / "transactions")
     record = apply_plan(plan, {"github-copilot": adapter}, store, confirm=True)
 
@@ -401,65 +512,24 @@ def test_rollback_rejects_mismatched_adapter_path_or_symlink(tmp_path):
         assert discover_github_copilot_instance(explicit_data_db=link_path)["status"] == "skipped"
 
 
-def test_missing_copilot_theme_row_requires_confirmed_schema(tmp_path, monkeypatch):
-    db_path = _create_copilot_db(tmp_path / "fresh.db")
-    monkeypatch.setattr("one_tone.adapters.github_copilot._installed_theme_schema", lambda: None, raising=False)
-    instance = discover_github_copilot_instance(explicit_data_db=db_path)
-    assert instance["status"] == "skipped"
-    assert "schema version" in instance["reason"]
-
-
-def test_copilot_rollback_blocks_migrated_schema_before_process_shutdown(tmp_path, monkeypatch):
-    db_path = _create_copilot_db(tmp_path / "data.db", theme_row=_default_theme_row())
+def test_copilot_rollback_blocks_migrated_app_state_schema_before_process_shutdown(tmp_path, monkeypatch):
+    db_path = _create_copilot_db(
+        tmp_path / "data.db",
+        user_settings_rows=_default_user_settings(),
+        app_state_row=_default_app_state(),
+    )
     adapter = GitHubCopilotAdapter(data_db_path=db_path, process_probe=lambda: ("stopped", "test"))
     assert adapter.snapshot(tmp_path / "backup").status == "ok"
     snapshot = json.loads((tmp_path / "backup" / "github-copilot-state.json").read_text(encoding="utf-8"))
-    assert snapshot["schema_version"] == 7
+    assert snapshot["schema"] == GITHUB_COPILOT_SCHEMA_V1
+    assert snapshot["schema_version"] == 1
 
-    migrated = _default_theme_row()
-    migrated["version"] = 8
+    migrated = _default_app_state()
+    migrated["version"] = 2
     with contextlib.closing(sqlite3.connect(db_path)) as conn:
-        conn.execute("UPDATE app_state SET value = ? WHERE key = ?", (json.dumps(migrated), THEME_SETTINGS_KEY))
+        conn.execute("UPDATE app_state SET value = ? WHERE key = ?", (json.dumps(migrated), THEME_APP_STATE_KEY))
         conn.commit()
 
     monkeypatch.setattr(adapter, "_ensure_process_stopped", lambda: pytest.fail("Rollback should stop before closing the app"))
     assert adapter.rollback(tmp_path / "backup").status == "failed"
-    assert _read_db_rows(db_path)[0] == migrated
-
-
-def test_historical_v6_snapshot_can_restore_only_a_v6_database(tmp_path):
-    original = _default_theme_row()
-    original["version"] = 6
-    updated = _default_theme_row(themeName="Blue Dolphin")
-    updated["version"] = 6
-    path = _create_copilot_db(tmp_path / "data.db", theme_row=updated)
-    snapshot = tmp_path / "backup"
-    snapshot.mkdir()
-    (snapshot / "github-copilot-state.json").write_text(
-        json.dumps({
-            "schema": "github-copilot-app-state-v6",
-            "data_db_path": str(path),
-            "theme_settings": {
-                "present": True,
-                "raw_value": json.dumps(original),
-                "updated_at": None,
-                "managed_fields": {
-                    key: {"present": True, "value": original["state"][key]}
-                    for key in ("themeName", "mode", "terminalMode")
-                },
-            },
-            "first_paint": {"present": False},
-        }),
-        encoding="utf-8",
-    )
-    adapter = GitHubCopilotAdapter(data_db_path=path, process_probe=lambda: ("stopped", "test"))
-    assert adapter.detect().status == "skipped"
-    assert adapter.rollback(snapshot).verified
-    assert _read_db_rows(path)[0] == original
-
-    with contextlib.closing(sqlite3.connect(path)) as conn:
-        source = _default_theme_row(themeName="Blue Dolphin")
-        conn.execute("UPDATE app_state SET value = ? WHERE key = ?", (json.dumps(source), THEME_SETTINGS_KEY))
-        conn.commit()
-    assert adapter.rollback(snapshot).status == "failed"
-    assert _read_db_rows(path)[0] == source
+    assert _read_db_rows(db_path)[1] == migrated

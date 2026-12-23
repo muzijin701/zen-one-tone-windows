@@ -41,7 +41,7 @@ def test_field_inventory_keeps_evidence_and_visual_region_details():
     assert field["technical_field"]
     assert field["official_source"] == "verified-chrome-preferences-v1"
     assert field["version_baseline"]
-    assert field["inventory_version"] == "2026-12-23.v9"
+    assert field["inventory_version"] == "2026-12-23.v10"
     assert field["capability_status"] == "supported"
 
     terminal_groups = inventory_groups("terminal")
@@ -103,18 +103,20 @@ def test_github_copilot_inventory_marks_custom_seed_unsupported_and_preserves_a1
 
     fields = {entry["technical_field"]: entry for entry in field_inventory_for("github-copilot")}
 
-    assert fields["app_state.theme-settings-v2.state.themeName"]["capability_status"] == "supported"
-    assert fields["app_state.theme-settings-v2.state.mode"]["capability_status"] == "supported"
-    assert fields["app_state.theme-settings-v2.state.terminalMode"]["capability_status"] == "supported"
+    assert fields["user_settings.appearance.theme.name"]["capability_status"] == "supported"
+    assert fields["user_settings.appearance.theme.mode"]["capability_status"] == "supported"
+    assert fields["user_settings.appearance.terminal.mode"]["capability_status"] == "supported"
+    assert fields["user_settings.terminal.fontFamily"]["capability_status"] == "supported"
     assert fields["app_state.native-first-paint-theme-v1"]["capability_status"] == "supported"
-    assert fields["app_state.theme-settings-v2.state.highContrast"]["capability_status"] == "not-applicable"
-    assert fields["app_state.theme-settings-v2.state.uiFontScale"]["capability_status"] == "supported"
-    assert fields["app_state.theme-settings-v2.state.codeFontScale"]["capability_status"] == "supported"
+    assert fields["user_settings.appearance.theme.highContrast"]["capability_status"] == "not-applicable"
+    assert fields["app_state.theme-app-state-v1.state.uiFontScale"]["capability_status"] == "supported"
+    assert fields["app_state.theme-app-state-v1.state.codeFontScale"]["capability_status"] == "supported"
     assert fields["custom.seedPalette"]["capability_status"] == "unsupported"
 
     color_only = expected_capabilities(("github-copilot",), has_color=True, typography=None)["github-copilot"]
-    assert color_only["app_state.theme-settings-v2.state.uiFontScale"] == "not-applicable"
-    assert color_only["app_state.theme-settings-v2.state.codeFontScale"] == "not-applicable"
+    assert color_only["user_settings.terminal.fontFamily"] == "not-applicable"
+    assert color_only["app_state.theme-app-state-v1.state.uiFontScale"] == "not-applicable"
+    assert color_only["app_state.theme-app-state-v1.state.codeFontScale"] == "not-applicable"
 
 
 def test_all_default_targets_have_complete_inventory_metadata():
@@ -137,7 +139,7 @@ def test_all_default_targets_have_complete_inventory_metadata():
         assert entries, target
 
     copilot_entry = field_inventory_for("github-copilot")[0]
-    assert copilot_entry["official_source"] == f"verified-github-copilot-app-state-v{THEME_SETTINGS_VERSION}"
+    assert copilot_entry["official_source"] == f"verified-github-copilot-user-settings-v{THEME_SETTINGS_VERSION}"
     assert f"v{GITHUB_COPILOT_CATALOG_VERSION}" in copilot_entry["version_baseline"]
     assert f"v{THEME_SETTINGS_VERSION}" in copilot_entry["version_baseline"]
     assert f"v{GITHUB_COPILOT_CATALOG_VERSION}" in copilot_entry["evidence_source"]

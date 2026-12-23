@@ -19,8 +19,10 @@ DSH_TYPOGRAPHY_TOKENS: tuple[str, ...] = (
     "--dsh-font-family-text",
     "--dsw-font-mono",
     "--dsh-font-family-code",
+    "--ds-font-family-code",
     "--dsh-font-family-terminal",
     "--dsh-content-font-size",
+    "--dsh-content-font-size-secondary",
     "--dsh-code-font-size",
     "--dsh-terminal-font-size",
 )
@@ -64,11 +66,14 @@ def typography_tokens(typography: dict[str, object]) -> dict[str, dict[str, str]
         pair = {"light": mono, "dark": mono}
         tokens["--dsw-font-mono"] = dict(pair)
         tokens["--dsh-font-family-code"] = dict(pair)
+        tokens["--ds-font-family-code"] = dict(pair)
         tokens["--dsh-font-family-terminal"] = dict(pair)
     ui_size = typography.get("ui_font_size")
     if isinstance(ui_size, int) and not isinstance(ui_size, bool):
         pair = {"light": f"{ui_size}px", "dark": f"{ui_size}px"}
         tokens["--dsh-content-font-size"] = dict(pair)
+        secondary = max(10, ui_size - 2)
+        tokens["--dsh-content-font-size-secondary"] = {"light": f"{secondary}px", "dark": f"{secondary}px"}
     code_size = typography.get("code_font_size")
     if isinstance(code_size, int) and not isinstance(code_size, bool):
         pair = {"light": f"{code_size}px", "dark": f"{code_size}px"}

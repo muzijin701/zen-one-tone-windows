@@ -120,6 +120,17 @@ def has_typography(typography: Mapping[str, Any] | None) -> bool:
     return bool(typography)
 
 
+def px_to_pt_terminal(px: int) -> int | float:
+    """Convert CSS px (96 DPI) to Windows Terminal typographic points (72 DPI, 0.5pt precision)."""
+    pt = max(6.0, round((int(px) * 0.75) * 2) / 2)
+    return int(pt) if pt.is_integer() else pt
+
+
+def px_to_pt_int(px: int) -> int:
+    """Convert CSS px (96 DPI) to integer typographic points (72 DPI) for MATLAB."""
+    return max(6, round(int(px) * 0.75))
+
+
 def px_to_scale_percent(px: int, *, base: int = COPILOT_BASE_FONT_SIZE, low: int = MIN_COPILOT_SCALE, high: int = MAX_COPILOT_SCALE) -> int:
     raw = round((px / base) * 100)
     return max(low, min(high, raw))
@@ -158,16 +169,16 @@ def target_has_typography_work(target: str, typography: Mapping[str, Any]) -> bo
     if target == "terminal":
         return any(typography.get(k) is not None for k in ("mono_font", "code_font_size"))
     if target in {"vscode", "trae", "antigravity-ide"}:
-        return any(typography.get(k) is not None for k in ("mono_font", "code_font_size", "ui_font_size"))
+        return any(typography.get(k) is not None for k in ("sans_font", "mono_font", "code_font_size", "ui_font_size"))
     if target == "chatgpt-app":
         return any(typography.get(k) is not None for k in ("sans_font", "mono_font", "ui_font_size", "code_font_size"))
     if target == "antigravity":
         return any(typography.get(k) is not None for k in ("antigravity_font", "ui_font_size"))
     if target == "matlab":
-        return any(typography.get(k) is not None for k in ("mono_font", "code_font_size"))
+        return any(typography.get(k) is not None for k in ("sans_font", "mono_font", "ui_font_size", "code_font_size"))
     if target == "deepseek-harness":
         return any(typography.get(k) is not None for k in ("sans_font", "mono_font", "ui_font_size", "code_font_size"))
     if target == "github-copilot":
         ui_scale, code_scale, _ = effective_copilot_scales(typography)
-        return ui_scale is not None or code_scale is not None
+        return bool(typography.get("mono_font") or ui_scale is not None or code_scale is not None)
     return False

@@ -13,6 +13,7 @@ from ..palette import contrast_ratio, parse_hex_color
 from ..plan import Plan
 from ..field_mappings import TERMINAL_APPEARANCE_FIELDS, terminal_capabilities, terminal_palette_key, terminal_scheme_colors
 from ..storage import atomic_write_text, loads_jsonc, patch_jsonc_object
+from ..typography import px_to_pt_terminal
 from .base import AdapterResult, field_capabilities, win32_file_version
 
 _SCHEME_NAME = "One Tone"
@@ -262,7 +263,7 @@ def _generated_values(plan: Plan) -> dict[str, Any]:
         if plan.typography.get("mono_font"):
             values["profile.font.face"] = str(plan.typography["mono_font"])
         if plan.typography.get("code_font_size") is not None:
-            values["profile.font.size"] = int(plan.typography["code_font_size"])
+            values["profile.font.size"] = px_to_pt_terminal(int(plan.typography["code_font_size"]))
     return values
 
 
@@ -624,7 +625,7 @@ class TerminalAdapter:
                     font_obj["face"] = str(plan.typography["mono_font"])
                     font_changed = True
                 if plan.typography.get("code_font_size") is not None:
-                    font_obj["size"] = int(plan.typography["code_font_size"])
+                    font_obj["size"] = px_to_pt_terminal(int(plan.typography["code_font_size"]))
                     font_changed = True
                 if font_changed:
                     defaults["font"] = font_obj
@@ -680,7 +681,14 @@ class TerminalAdapter:
                 if plan.typography.get("mono_font"):
                     font_verified = font_verified and isinstance(defaults_font, dict) and defaults_font.get("face") == str(plan.typography["mono_font"])
                 if plan.typography.get("code_font_size") is not None:
-                    font_verified = font_verified and isinstance(defaults_font, dict) and defaults_font.get("size") == int(plan.typography["code_font_size"])
+                    expected_pt = px_to_pt_terminal(int(plan.typography["code_font_size"]))
+                    actual_pt = defaults_font.get("size") if isinstance(defaults_font, dict) else None
+                    font_verified = (
+                        font_verified
+                        and isinstance(actual_pt, (int, float))
+                        and not isinstance(actual_pt, bool)
+                        and abs(float(actual_pt) - float(expected_pt)) < 1e-6
+                    )
             if not plan.has_color:
                 return AdapterResult(
                     self.target,

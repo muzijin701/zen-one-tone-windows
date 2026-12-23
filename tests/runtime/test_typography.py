@@ -38,6 +38,8 @@ from one_tone.typography import (
     effective_copilot_scales,
     normalize_typography,
     parse_display_scale_args,
+    px_to_pt_int,
+    px_to_pt_terminal,
     target_has_typography_work,
 )
 
@@ -98,6 +100,16 @@ def test_typography_normalization_validation_and_copilot_scale_derivation():
     assert target_has_typography_work("antigravity", {"sans_font": "Inter"}) is False
     assert target_has_typography_work("antigravity", {"antigravity_font": "system"}) is True
     assert target_has_typography_work("antigravity", {"ui_font_size": 16}) is True
+    assert target_has_typography_work("vscode", {"sans_font": "Inter"}) is True
+    assert target_has_typography_work("matlab", {"sans_font": "Inter"}) is True
+    assert target_has_typography_work("github-copilot", {"mono_font": "Cascadia Mono"}) is True
+    assert px_to_pt_terminal(16) == 12
+    assert px_to_pt_terminal(14) == 10.5
+    assert px_to_pt_terminal(15) == 11
+    assert px_to_pt_terminal(18) == 13.5
+    assert px_to_pt_int(16) == 12
+    assert px_to_pt_int(15) == 11
+    assert px_to_pt_int(14) == 10
 
 
 def test_plan_and_cli_support_typography_only_and_reject_empty_requests(tmp_path, capsys):
@@ -296,7 +308,7 @@ def test_terminal_typography_and_msix_appx_version_fallback(tmp_path):
     raw_text = settings_path.read_text(encoding="utf-8")
     assert "// keep comment" in raw_text
     assert '"face": "Cascadia Mono"' in raw_text
-    assert '"size": 14' in raw_text
+    assert '"size": 10.5' in raw_text
     assert '"Custom Per Profile"' in raw_text
     assert '"One Half Dark"' in raw_text
     assert adapter.verify(plan).verified is True
@@ -360,7 +372,7 @@ def test_vscode_family_typography_only_skips_vsix_syncs_mirror_and_rolls_back(tm
     plan = create_plan(
         None,
         ["vscode"],
-        typography={"mono_font": "JetBrains Mono", "code_font_size": 15, "ui_font_size": 14},
+        typography={"sans_font": "LXGW WenKai Screen", "mono_font": "JetBrains Mono", "code_font_size": 15, "ui_font_size": 14},
         target_instances={"vscode": adapter.target_instance()},
     )
     store = TransactionStore(tmp_path / "transactions")
@@ -374,11 +386,24 @@ def test_vscode_family_typography_only_skips_vsix_syncs_mirror_and_rolls_back(tm
         assert data["workbench.colorTheme"] == "Keep My Theme"
         assert data["editor.fontFamily"] == "JetBrains Mono"
         assert data["terminal.integrated.fontFamily"] == "JetBrains Mono"
+        assert data["debug.console.fontFamily"] == "JetBrains Mono"
+        assert data["chat.editor.fontFamily"] == "JetBrains Mono"
+        assert data["notebook.output.fontFamily"] == "JetBrains Mono"
+        assert data["editor.inlayHints.fontFamily"] == "JetBrains Mono"
+        assert data["editor.inlineSuggest.fontFamily"] == "JetBrains Mono"
+        assert data["markdown.preview.fontFamily"] == "LXGW WenKai Screen"
+        assert data["scm.inputFontFamily"] == "LXGW WenKai Screen"
+        assert data["chat.fontFamily"] == "LXGW WenKai Screen"
+        assert data["notebook.markup.fontFamily"] == "LXGW WenKai Screen"
         assert data["editor.fontSize"] == 15
         assert data["terminal.integrated.fontSize"] == 15
         assert data["debug.console.fontSize"] == 15
+        assert data["chat.editor.fontSize"] == 15
+        assert data["notebook.output.fontSize"] == 15
         assert data["markdown.preview.fontSize"] == 14
         assert data["scm.inputFontSize"] == 14
+        assert data["chat.fontSize"] == 14
+        assert data["notebook.markup.fontSize"] == 14
 
     assert adapter.verify(plan).verified is True
 
@@ -530,7 +555,12 @@ def test_matlab_codefont_apply_verify_and_rollback_preserves_style(tmp_path):
     plan = create_plan(
         None,
         ["matlab"],
-        typography={"mono_font": "Cascadia Mono", "code_font_size": 14},
+        typography={
+            "sans_font": "LXGW WenKai Screen",
+            "mono_font": "Cascadia Mono",
+            "ui_font_size": 16,
+            "code_font_size": 14,
+        },
         target_instances={"matlab": adapter.target_instance()},
     )
     store = TransactionStore(tmp_path / "transactions")
@@ -541,17 +571,30 @@ def test_matlab_codefont_apply_verify_and_rollback_preserves_style(tmp_path):
     with zipfile.ZipFile(archive, "r") as zf:
         assert "fsroot/settingstree/matlab/colors/settings.json" not in zf.namelist()
         codefont = json.loads(zf.read("fsroot/settingstree/matlab/fonts/codefont/settings.json"))
+        editor_code = json.loads(zf.read("fsroot/settingstree/matlab/fonts/editor/code/settings.json"))
+        editor_normal = json.loads(zf.read("fsroot/settingstree/matlab/fonts/editor/normal/settings.json"))
     by_name = {entry["name"]: entry for entry in codefont["settings"]}
     assert json.loads(by_name["Name"]["value"]) == "Cascadia Mono"
     assert by_name["Name"]["isVector"] is False
-    assert json.loads(by_name["Size"]["value"]) == {"mwdata": [14], "mwsize": [1, 1], "mwtype": "int32"}
+    assert json.loads(by_name["Size"]["value"]) == {"mwdata": [10], "mwsize": [1, 1], "mwtype": "int32"}
     assert by_name["Size"]["isVector"] is False
     assert "Style" in by_name
+
+    ec_by_name = {entry["name"]: entry for entry in editor_code["settings"]}
+    assert json.loads(ec_by_name["Name"]["value"]) == "Cascadia Mono"
+    assert ec_by_name["Size"]["value"] == "10"
+
+    en_by_name = {entry["name"]: entry for entry in editor_normal["settings"]}
+    assert json.loads(en_by_name["Name"]["value"]) == "LXGW WenKai Screen"
+    assert en_by_name["Size"]["value"] == "12"
+
     assert adapter.verify(plan).verified is True
 
     assert store.rollback(record.id, {"matlab": adapter}).status == TransactionStatus.ROLLED_BACK
     with zipfile.ZipFile(archive, "r") as zf:
         restored = json.loads(zf.read("fsroot/settingstree/matlab/fonts/codefont/settings.json"))
+        assert "fsroot/settingstree/matlab/fonts/editor/code/settings.json" not in zf.namelist()
+        assert "fsroot/settingstree/matlab/fonts/editor/normal/settings.json" not in zf.namelist()
     assert [entry["name"] for entry in restored["settings"]] == ["Style"]
 
 
@@ -619,7 +662,9 @@ def test_deepseek_harness_030_rc4_and_typography_css_tokens(tmp_path):
     tokens = theme_json["tokens"]
     assert tokens["--dsw-font-family"]["light"] == "Noto Sans SC"
     assert tokens["--dsw-font-mono"]["dark"] == "Cascadia Mono"
+    assert tokens["--ds-font-family-code"]["dark"] == "Cascadia Mono"
     assert tokens["--dsh-content-font-size"]["light"] == "16px"
+    assert tokens["--dsh-content-font-size-secondary"]["light"] == "14px"
     assert tokens["--dsh-code-font-size"]["dark"] == "14px"
     assert bound.verify(plan).verified is True
     assert store.rollback(record.id, {"deepseek-harness": bound}).status == TransactionStatus.ROLLED_BACK
@@ -637,20 +682,23 @@ def test_github_copilot_v180_theme_app_state_and_scoop_junction_canonicalization
     db_path = persist_dir / "data.db"
     initial_v1 = {
         "state": {
-            "themeName": "GitHub",
-            "mode": "dark",
-            "colorMode": "default",
-            "highContrast": False,
-            "colorVisionProfile": "none",
             "recentThemes": [],
             "codeFontScale": 100,
             "uiFontScale": 100,
-            "showPointerOnHover": False,
-            "terminalMode": "dark",
         },
         "version": 1,
     }
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute(
+            "CREATE TABLE user_settings ("
+            "kind TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, "
+            "revision INTEGER NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, "
+            "PRIMARY KEY (kind, name))"
+        )
+        conn.execute(
+            "INSERT INTO user_settings (kind, name, value, revision, updated_at, deleted) "
+            "VALUES ('settings', 'appearance.theme.name', '\"GitHub\"', 1, '2026-12-23T00:00:00.000Z', 0)"
+        )
         conn.execute("CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)")
         conn.execute(
             "INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
@@ -676,7 +724,7 @@ def test_github_copilot_v180_theme_app_state_and_scoop_junction_canonicalization
     plan = create_plan(
         None,
         ["github-copilot"],
-        typography={"ui_font_size": 18, "copilot_code_scale": 110},
+        typography={"mono_font": "Maple Mono NF CN", "ui_font_size": 18, "copilot_code_scale": 110},
         target_instances={"github-copilot": discovered},
     )
     store = TransactionStore(tmp_path / "transactions")
@@ -684,14 +732,60 @@ def test_github_copilot_v180_theme_app_state_and_scoop_junction_canonicalization
     assert record.status == TransactionStatus.PARTIAL
 
     with contextlib.closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as conn:
+        us = {
+            name: json.loads(value)
+            for name, value in conn.execute("SELECT name, value FROM user_settings WHERE kind = 'settings'").fetchall()
+        }
         updated = json.loads(conn.execute("SELECT value FROM app_state WHERE key = 'theme-app-state-v1'").fetchone()[0])
-    assert updated["state"]["themeName"] == "GitHub"  # color untouched
+    assert us["appearance.theme.name"] == "GitHub"  # color untouched
+    assert us["terminal.fontFamily"] == "Maple Mono NF CN"
     assert updated["state"]["uiFontScale"] == 112  # derived round(18/16*100)
     assert updated["state"]["codeFontScale"] == 110  # explicit
     assert adapter.verify(plan).verified is True
 
     assert store.rollback(record.id, {"github-copilot": adapter}).status == TransactionStatus.ROLLED_BACK
     with contextlib.closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as conn:
+        us_rb = {
+            name: json.loads(value)
+            for name, value in conn.execute("SELECT name, value FROM user_settings WHERE kind = 'settings'").fetchall()
+        }
         restored = json.loads(conn.execute("SELECT value FROM app_state WHERE key = 'theme-app-state-v1'").fetchone()[0])
+    assert us_rb == {"appearance.theme.name": "GitHub"}
     assert restored["state"]["uiFontScale"] == 100
     assert restored["state"]["codeFontScale"] == 100
+
+
+def test_run_one_tone_launcher_compact_json_strips_verbose_inventory():
+    import importlib.util
+
+    script_path = Path(__file__).resolve().parents[2] / "plugin" / "skills" / "zen-one-tone-windows" / "scripts" / "run_one_tone.py"
+    spec = importlib.util.spec_from_file_location("run_one_tone_launcher", script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    raw = {
+        "command": "preview",
+        "plan_id": "plan-123",
+        "field_inventory": {"vscode": [{"technical_field": "editor.background"}] * 100},
+        "field_capabilities": {"vscode": {"editor.background": "supported"}},
+        "targets": [
+            {
+                "target": "vscode",
+                "status": "ok",
+                "metadata": {
+                    "target_instance": {"status": "ok"},
+                    "field_inventory": [{"huge": True}],
+                    "field_groups": {"editor": []},
+                    "field_capabilities": {"a": "supported"},
+                    "generated_values": {"a": "#112233"},
+                },
+            }
+        ],
+    }
+    compact = module._compact_payload(raw)
+    assert "field_inventory" not in compact
+    assert "field_capabilities" not in compact
+    assert compact["plan_id"] == "plan-123"
+    meta = compact["targets"][0]["metadata"]
+    assert meta == {"target_instance": {"status": "ok"}}

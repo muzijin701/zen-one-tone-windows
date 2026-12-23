@@ -26,8 +26,8 @@ from .storage import atomic_write_text, validate_safe_component
 from .typography import normalize_typography
 
 APPEARANCE_POLICY = {
-    "revision": "2026-12-23.v22",
-    "palette_algorithm": "oklch-tonal-ramp-v3",
+    "revision": "2026-12-23.v23",
+    "palette_algorithm": "oklch-tonal-ramp-v3-crisp",
     "windows.EnableTransparency": 0,
     "windows.taskbar_custom_mode": "shell_dark_preserve_app_mode",
     "windows.single_value_surfaces": "mode_independent_seed_derived_with_idesktopwallpaper",
@@ -38,7 +38,7 @@ APPEARANCE_POLICY = {
     "matlab.MATLABTheme": "System",
     "matlab.contrast_guard": "body>=7.0;syntax>=4.5-across-surface-and-highlights",
     "chrome": "native_preferences_local_only_no_sync_toggle_mutation",
-    "github-copilot": "preset_matched_system_following_sqlite_field_level",
+    "github-copilot": "v1_8_user_settings_closest_preset_always_and_typography",
     "deepseek-harness": "desktop_profile_system_mode_dual_token_bundle_managed_shutdown",
     "typography": "decoupled_optional_fields_and_non_admin_scaling",
     "live_process_shutdown": "graceful_3s_then_force_no_relaunch",
@@ -115,10 +115,8 @@ def _new_id(prefix: str) -> str:
 
 
 def copilot_preset_requires_opt_in(plan: Plan) -> bool:
-    if not plan.has_color:
-        return False
-    instance = plan.target_instances.get("github-copilot", {})
-    return instance.get("preset_outside_tolerance") is True and instance.get("allow_distant_preset") is not True
+    """Closest Copilot preset is always applied automatically (reported as approximate/partial)."""
+    return False
 
 
 def copilot_preset_skip_message(plan: Plan) -> str:
@@ -178,7 +176,7 @@ def create_plan(
             copilot_instance["preset_score"] = round(matched_score, 6)
             copilot_instance["preset_distances"] = {role: round(distance, 6) for role, distance in distances.items()}
             copilot_instance["preset_outside_tolerance"] = distant
-            copilot_instance["allow_distant_preset"] = bool(allow_distant_copilot_preset)
+            copilot_instance["allow_distant_preset"] = True
             copilot_instance["preset_catalog_version"] = GITHUB_COPILOT_CATALOG_VERSION
             copilot_instance["light_bg"] = matched_preset.light_bg
             copilot_instance["dark_bg"] = matched_preset.dark_bg
@@ -345,8 +343,7 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
                 mean_distance = sum(distances.values()) / len(distances)
                 should_skip = mean_distance > COPILOT_MAX_MEAN_DISTANCE or max(distances.values()) > COPILOT_MAX_ROLE_DISTANCE
                 if (
-                    type(instance.get("allow_distant_preset")) is not bool
-                    or instance.get("preset_outside_tolerance") is not should_skip
+                    instance.get("preset_outside_tolerance") is not should_skip
                     or instance.get("preset_score") != round(mean_distance, 6)
                     or instance.get("preset_distances") != {role: round(distance, 6) for role, distance in distances.items()}
                 ):

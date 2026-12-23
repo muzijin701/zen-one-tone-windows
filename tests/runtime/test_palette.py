@@ -205,7 +205,7 @@ def test_explicit_modes_preserve_coherent_tones_and_accent_identity():
     assert relative_luminance(light["surface"]) < 0.96
     assert relative_luminance(light["surface_raised"]) < 0.995
     assert relative_luminance(light["surface"]) > 0.75
-    assert relative_luminance(dark["surface_subtle"]) > 0.005
+    assert relative_luminance(dark["surface_subtle"]) > 0.002
     assert _circular_hue_distance(light["accent"], dark["accent"]) <= 0.04
     assert _oklch_hue_distance("#7C3AED", light["accent_text"]) <= 0.05
     assert _oklch_hue_distance("#7C3AED", dark["accent_text"]) <= 0.05
@@ -390,16 +390,20 @@ def test_rgb_cube_preserves_both_modes_and_editor_mapping(seed):
 def test_oklch_tonal_ramp_v3_standard_green_and_saturated_primaries():
     green = generate_mode_palettes("#008000")
     assert validate_mode_coherence("#008000", green) == []
-    # Light mode: airy modern tinted surface, rich accent with crisp light button ink
-    assert 0.94 <= _oklch_components(green["light"]["surface"])[0] <= 0.98
+    # Light mode: crisp tinted surface without washing out, rich accent with crisp light button ink
+    assert 0.94 <= _oklch_components(green["light"]["surface"])[0] <= 0.97
     assert relative_luminance(green["light"]["accent_foreground"]) > 0.80
     assert contrast_ratio(green["light"]["accent_foreground"], green["light"]["accent"]) >= 4.5
-    # Dark mode: smoothly lifted luminous accent (no longer dim #177F14)
+    # Dark mode: deeper surface tier + smoothly lifted luminous accent
+    assert _oklch_components(green["dark"]["surface"])[0] <= 0.22
     assert _oklch_components(green["dark"]["accent"])[0] >= 0.65
     assert _oklch_components(green["dark"]["accent"])[0] > _oklch_components(green["light"]["accent"])[0] + 0.12
-    # Same-hue semantic disambiguation keeps accent_text and success_text distinct
+    # Crisp structural & secondary contrast floors in both modes
     for mode in ("light", "dark"):
-        assert _oklab_delta_e(green[mode]["accent_text"], green[mode]["success_text"]) >= 0.075
+        assert contrast_ratio(green[mode]["muted_foreground"], green[mode]["surface"]) >= 6.0
+        assert contrast_ratio(green[mode]["border"], green[mode]["surface"]) >= 1.75
+        assert contrast_ratio(green[mode]["selection_background"], green[mode]["surface"]) >= 1.85
+        assert _oklab_delta_e(green[mode]["accent_text"], green[mode]["success_text"]) >= 0.07
     # Pure red preserves natural vivid chroma instead of dull salmon
     red_light = generate_palette("#FF0000", "light")
     assert _oklch_components(red_light["accent"])[1] >= 0.19

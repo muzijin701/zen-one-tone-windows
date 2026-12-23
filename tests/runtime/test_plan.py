@@ -340,18 +340,18 @@ def test_plan_validates_frozen_github_copilot_target_instance(tmp_path):
         "#22C55E",
         ["github-copilot"],
         plan_id="plan-copilot-valid-001",
-        target_instances={"github-copilot": {"status": "ok", "data_db_path": str(db_path), "schema_version": 7}},
+        target_instances={"github-copilot": {"status": "ok", "data_db_path": str(db_path), "schema_version": 1}},
     )
     assert valid_plan.target_instances["github-copilot"]["preset_name"]
-    assert valid_plan.target_instances["github-copilot"]["allow_distant_preset"] is False
+    assert valid_plan.target_instances["github-copilot"]["allow_distant_preset"] is True
     save_plan(valid_plan, tmp_path)
     assert load_plan("plan-copilot-valid-001", tmp_path) == valid_plan
 
     # Unknown preset_name or relative path or bad schema_version must be rejected
     for suffix, mutated in (
-        ("rel", {"status": "ok", "data_db_path": "relative/data.db", "schema_version": 7, "preset_name": "GitHub"}),
-        ("preset", {"status": "ok", "data_db_path": str(db_path), "schema_version": 7, "preset_name": "NonExistentTheme"}),
-        ("ver", {"status": "ok", "data_db_path": str(db_path), "schema_version": 5, "preset_name": "GitHub"}),
+        ("rel", {"status": "ok", "data_db_path": "relative/data.db", "schema_version": 1, "preset_name": "GitHub"}),
+        ("preset", {"status": "ok", "data_db_path": str(db_path), "schema_version": 1, "preset_name": "NonExistentTheme"}),
+        ("ver", {"status": "ok", "data_db_path": str(db_path), "schema_version": 7, "preset_name": "GitHub"}),
     ):
         payload = valid_plan.to_dict()
         payload["id"] = f"plan-copilot-bad-{suffix}"
