@@ -18,12 +18,32 @@ disable-model-invocation: true
 若参数不全，用通俗语言按**设计树分轮提问**——每轮只问前置条件已齐的问题，问题用 `Q1`、`Q2` 编号，选项一律使用英文字母序号（`A.`、`B.`、`C.`、`D.`，便于键盘直接回复，不使用带圈数字）并给出推荐默认值（用户答“yes / 同意”即采纳），**不强制依赖宿主弹窗**：
 
 - **第 1 轮（确定改动维度）**：询问本次想做什么——`A.` 统一主题配色、`B.` 统一字体/字号/屏幕缩放、`C.` 配色 + 字体/缩放一起改、`D.` 回滚上一次修改。
-- **第 2 轮（按所选维度收集参数）**：
+- **第 2 轮（按所选维度收集参数）**：直接给出下方**常见示例与搭配**作为 `A.`、`B.`、`C.`、`D.` 选项（标出推荐默认项），也接受用户自由混搭或自定义值：
   - 选了配色：确认主色（Seed Color，如 `#008000`）。
-  - 选了字体/字号/缩放：按需确认正文无衬线字体（`--sans-font`）、代码等宽字体（`--mono-font`）、可选衬线字体（`--serif-font`）、正文/代码字号（`--ui-font-size` / `--code-font-size`）、Windows 文本/显示器缩放（`--windows-text-scale` / `--display-scale`），以及离散/缩放应用项（如 `--antigravity-font`）。
+  - 选了字体/字号/缩放：提问前可先用 `System.Drawing.Text.InstalledFontCollection` 只读检查本机已装字体并优先标注可用项；按需确认字体搭配（`--sans-font` / `--mono-font` / 可选 `--serif-font`）、正文与代码字号（`--ui-font-size` / `--code-font-size`）、Windows 文本/显示器缩放（`--windows-text-scale` / `--display-scale`），以及离散字体项（`--antigravity-font`：`system` / `inter` / `google-sans`）。
   - 范围：默认全部 11 个支持目标，或按用户指定的子集。
 
 **完成条件**：已明确至少一项改动维度（或明确回滚）与目标范围，所有缺失决策均经用户确认。
+
+#### 常见示例与搭配参考（供第 2 轮直接作为选项）
+
+- **主色示例（`--seed-color`）**：
+  - `A.` 标准绿 `#008000`（推荐默认，沉稳护眼）
+  - `B.` 靛蓝 `#2563EB`（清爽现代）
+  - `C.` 紫罗兰 `#7C3AED`（柔和醒目）
+  - `D.` 石墨灰 `#52525B`（低干扰纯中性）
+- **字体常见搭配（`--sans-font` 正文 + `--mono-font` 代码 + 可选 `--serif-font` 衬线）**：
+  - 常用单槽速选：正文无衬线（原生中英双语）`Noto Sans SC`（Win11 自带思源黑体）/ `Microsoft YaHei`（系统自带）/ `HarmonyOS Sans SC`（鸿蒙黑体）/ `MiSans`（小米黑体）；代码等宽 `Maple Mono NF CN`（中英 2:1 等宽 + 图标）/ `Cascadia Mono`（Win11 自带）；衬线 `Noto Serif SC`（Win11 自带思源宋体）。
+  - `A.` **Win11 原生免安装（推荐默认）**：`Noto Sans SC`（或 `Microsoft YaHei`）+ `Cascadia Mono` + `Noto Serif SC`——开箱即用，无需另装字体
+  - `B.` **现代全中英双语（推荐进阶）**：`HarmonyOS Sans SC`（或 `MiSans` / `Noto Sans SC`）+ `Maple Mono NF CN` + `Noto Serif SC`——全槽原生中英双语、终端严格 2:1 对齐且自带图标
+  - `C.` **经典正文 + 中英等宽**：`Microsoft YaHei` + `Maple Mono NF CN` + `Noto Serif SC`——系统正文稳妥，代码与终端中英对齐
+  - `D.` **现代黑体 + 经典英文编程等宽**：`Noto Sans SC`（或 `HarmonyOS Sans SC` / `MiSans`）+ `JetBrains Mono`（或 `Cascadia Code` / `Fira Code`）+ `Noto Serif SC`——英文代码经典，中文由系统回退
+  - 离散字体应用：`--antigravity-font` 仅接受 `system`（跟随系统，推荐）、`inter`、`google-sans`。
+- **字号与缩放常见档位（统一输入 CSS `px`，Terminal / MATLAB 自动换算 `pt`）**：
+  - `A.` **紧凑**：正文 `14` / 代码 `14`（Terminal `10.5pt`、MATLAB `10pt`）
+  - `B.` **舒适均衡（推荐默认）**：正文 `16` / 代码 `16`（Terminal / MATLAB `12pt`）
+  - `C.` **大字护眼**：正文 `18` / 代码 `16` 或 `18`（`18px` 对应 Terminal `13.5pt`、MATLAB `14pt`）
+  - Windows 免管理员缩放：`--windows-text-scale` 常用 `100` / `110` / `125`；`--display-scale` 常用 `100` / `125` / `150` / `175`（须为显示器支持挡位）。
 
 ### 2. 运行命令
 
