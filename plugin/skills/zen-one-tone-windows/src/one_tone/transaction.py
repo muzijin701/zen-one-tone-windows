@@ -16,6 +16,7 @@ from .plan import (
     copilot_preset_requires_opt_in, copilot_preset_skip_message,
 )
 from .storage import atomic_write_text, json_safe, validate_safe_component
+from .typography import target_has_typography_work
 
 class TransactionStatus(str, Enum):
     PENDING = "PENDING"
@@ -310,6 +311,13 @@ def apply_plan(
     compensation_failed = False
 
     for target in plan.targets:
+        if not plan.has_color and not target_has_typography_work(target, plan.typography):
+            store.append_operation(record, target, "detect", AdapterResult(
+                target, "skipped", False, False, f"no requested typography or scaling fields apply to {target}",
+            ))
+            partial = True
+            unsuccessful_targets = True
+            continue
         if target == "github-copilot" and copilot_preset_requires_opt_in(plan):
             store.append_operation(record, target, "detect", AdapterResult(
                 target, "skipped", False, False, copilot_preset_skip_message(plan), requires_user_action=True,
@@ -397,6 +405,11 @@ def verify_plan(plan: Plan, adapters: Mapping[str, ThemeAdapter]) -> dict[str, A
     """Read current target state and compare it with the saved Plan."""
     results = {}
     for target in plan.targets:
+        if not plan.has_color and not target_has_typography_work(target, plan.typography):
+            results[target] = _with_field_evidence(
+                AdapterResult(target, "skipped", False, False, f"no requested typography or scaling fields apply to {target}")
+            )
+            continue
         result = adapters.get(target, UnsupportedAdapter(target)).verify(plan)
         results[target] = _with_field_evidence(result)
     return results

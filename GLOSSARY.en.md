@@ -2,7 +2,7 @@
 
 [简体中文](GLOSSARY.md)
 
-One-Tone coordinates supported Windows themes from one seed color and provides verification and transactional rollback.
+One-Tone coordinates color themes, typography, and non-admin display scaling across supported Windows targets with verification and transactional rollback.
 
 [Architecture](docs/architecture.en.md) · [Testing](docs/testing.en.md)
 
@@ -103,6 +103,18 @@ An active accent region in the Windows Shell that carries white system glyphs.
 
 **Desktop wallpaper state**  
 The wallpaper paths and desktop background color that Explorer actually uses across monitors.
+
+**Typography profile**
+The optional set of font families, font sizes, discrete font presets, and non-admin scaling settings chosen in a **Plan**, decoupled from **Seed Color** so unspecified dimensions stay unchanged.
+
+**Non-admin display scaling**
+Per-user Windows scaling settings adjustable and restorable without administrator privileges, covering accessibility text size and active per-monitor DPI scale steps.
+
+**Discrete font preset**
+A fixed set of built-in font choices exposed by a **Target** when arbitrary font family names are unsupported (such as Antigravity's built-in font options).
+
+**Scale-mapped typography**
+Mapping pixel font sizes onto a percentage scale (or accepting an explicit scale) for a **Target** that exposes font scaling rather than direct pixel sizes.
 
 ## Targets and distribution
 

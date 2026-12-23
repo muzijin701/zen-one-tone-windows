@@ -21,6 +21,36 @@ _MANAGED_SETTINGS_KEYS = (
     "workbench.preferredLightColorTheme",
     "window.autoDetectColorScheme",
 )
+_TYPOGRAPHY_SETTINGS_KEYS = (
+    "editor.fontFamily",
+    "editor.fontSize",
+    "terminal.integrated.fontFamily",
+    "terminal.integrated.fontSize",
+    "debug.console.fontSize",
+    "markdown.preview.fontSize",
+    "scm.inputFontSize",
+)
+_ALL_SNAPSHOTTED_SETTINGS_KEYS = (*_MANAGED_SETTINGS_KEYS, *_TYPOGRAPHY_SETTINGS_KEYS)
+
+
+def typography_settings_updates(plan: Plan) -> dict[str, Any]:
+    if not plan.has_typography:
+        return {}
+    updates: dict[str, Any] = {}
+    if plan.typography.get("mono_font"):
+        mono = str(plan.typography["mono_font"])
+        updates["editor.fontFamily"] = mono
+        updates["terminal.integrated.fontFamily"] = mono
+    if plan.typography.get("code_font_size") is not None:
+        code_size = int(plan.typography["code_font_size"])
+        updates["editor.fontSize"] = code_size
+        updates["terminal.integrated.fontSize"] = code_size
+        updates["debug.console.fontSize"] = code_size
+    if plan.typography.get("ui_font_size") is not None:
+        ui_size = int(plan.typography["ui_font_size"])
+        updates["markdown.preview.fontSize"] = ui_size
+        updates["scm.inputFontSize"] = ui_size
+    return updates
 
 
 def build_theme_json(plan: Plan, theme_name: str, mode: str | None = None, *, baseline: str = "1.140.0") -> dict[str, Any]:
@@ -520,15 +550,27 @@ class VSCodeFamilyAdapter:
     def _manual_install_vsix(self, vsix_path: Path) -> bool:
         return self._manual_install_vsix_to(vsix_path, self.spec.extensions_dir)
 
-    def _apply_theme_settings_to(self, settings_path: Path, mode: str, allow_missing: bool = True) -> dict[str, Any]:
+    def _apply_theme_settings_to(
+        self,
+        settings_path: Path,
+        mode: str,
+        allow_missing: bool = True,
+        *,
+        include_color: bool = True,
+        extra_updates: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
         raw_text = settings_path.read_text(encoding="utf-8") if settings_path.is_file() else ""
         settings = self._read_settings_at(settings_path, allow_missing=allow_missing)
-        updates = {
-            "workbench.colorTheme": self._theme_label(mode),
-            "workbench.preferredDarkColorTheme": self._theme_label("dark"),
-            "workbench.preferredLightColorTheme": self._theme_label("light"),
-            "window.autoDetectColorScheme": True,
-        }
+        updates: dict[str, Any] = {}
+        if include_color:
+            updates.update({
+                "workbench.colorTheme": self._theme_label(mode),
+                "workbench.preferredDarkColorTheme": self._theme_label("dark"),
+                "workbench.preferredLightColorTheme": self._theme_label("light"),
+                "window.autoDetectColorScheme": True,
+            })
+        if extra_updates:
+            updates.update(extra_updates)
         settings.update(updates)
         atomic_write_text(
             settings_path,
@@ -539,7 +581,7 @@ class VSCodeFamilyAdapter:
     @staticmethod
     def _snapshot_settings_entries(settings_path: Path) -> dict[str, Any] | None:
         if not settings_path.is_file():
-            return {key: {"existed": False} for key in _MANAGED_SETTINGS_KEYS}
+            return {key: {"existed": False} for key in _ALL_SNAPSHOTTED_SETTINGS_KEYS}
         try:
             payload = loads_jsonc(settings_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, json.JSONDecodeError):
@@ -548,7 +590,7 @@ class VSCodeFamilyAdapter:
             return None
         return {
             key: ({"existed": True, "value": copy.deepcopy(payload[key])} if key in payload else {"existed": False})
-            for key in _MANAGED_SETTINGS_KEYS
+            for key in _ALL_SNAPSHOTTED_SETTINGS_KEYS
         }
 
     @staticmethod
@@ -654,19 +696,63 @@ class VSCodeFamilyAdapter:
             return AdapterResult(self.target, "failed", False, False, f"{self.target} snapshot failed: {error}")
 
     def apply(self, plan: Plan) -> AdapterResult:
-        if not self.spec.color_baseline:
+        return self._apply_impl(plan, backup_dir=None)
+
+    def apply_with_backup(self, plan: Plan, backup_dir: Path) -> AdapterResult:
+        return self._apply_impl(plan, backup_dir=backup_dir)
+
+    def _apply_impl(self, plan: Plan, *, backup_dir: Path | None) -> AdapterResult:
+        typo_updates = typography_settings_updates(plan)
+        if not plan.has_color and not typo_updates:
+            return AdapterResult(self.target, "skipped", False, False, f"{self.target} has no applicable fields for this Plan")
+        if plan.has_color and not self.spec.color_baseline:
             return AdapterResult(self.target, "skipped", False, False, "Workbench color baseline is unverified; configuration preserved")
         try:
+            managed = {"color": plan.has_color, "typography_keys": sorted(typo_updates.keys())}
+            self._last_managed = managed
+            if backup_dir is not None:
+                atomic_write_text(backup_dir / f"{self.target}-managed.json", json.dumps(managed, sort_keys=True))
+            active_mode = self.app_mode or plan.mode
+            if not plan.has_color:
+                self._apply_theme_settings_to(
+                    self.spec.settings_path,
+                    active_mode,
+                    allow_missing=(self.spec.resolution_source == "standard"),
+                    include_color=False,
+                    extra_updates=typo_updates,
+                )
+                for mirror_settings, _ in self.spec.mirror_targets:
+                    self._apply_theme_settings_to(
+                        mirror_settings,
+                        active_mode,
+                        allow_missing=True,
+                        include_color=False,
+                        extra_updates=typo_updates,
+                    )
+                return AdapterResult(
+                    self.target,
+                    "ok",
+                    True,
+                    False,
+                    f"{self.target} typography settings updated",
+                    metadata={
+                        "field_capabilities": self._field_capabilities("applied"),
+                        "generated_values": dict(typo_updates),
+                        "target_instance": self.target_instance(),
+                    },
+                )
+
             settings = self._read_settings()
             artifacts_dir = self.spec.artifacts_dir or self.spec.extensions_dir.parent / ".one-tone-artifacts"
             vsix_path = build_vsix(plan, artifacts_dir / f"{self.target}-{plan.id}.vsix", self.spec)
             self.spec.extensions_dir.mkdir(parents=True, exist_ok=True)
             self._remove_installed_extension_state()
-            active_mode = self.app_mode or plan.mode
             settings = self._apply_theme_settings_to(
                 self.spec.settings_path,
                 active_mode,
                 allow_missing=(self.spec.resolution_source == "standard"),
+                include_color=True,
+                extra_updates=typo_updates,
             )
             command = [
                 str(self.spec.executable),
@@ -705,16 +791,20 @@ class VSCodeFamilyAdapter:
 
             for mirror_settings, mirror_extensions in self.spec.mirror_targets:
                 self._remove_installed_extension_state_in(mirror_extensions)
-                self._apply_theme_settings_to(mirror_settings, active_mode, allow_missing=True)
+                self._apply_theme_settings_to(mirror_settings, active_mode, allow_missing=True, include_color=True, extra_updates=typo_updates)
                 if not self._manual_install_vsix_to(vsix_path, mirror_extensions):
                     return AdapterResult(self.target, "failed", True, False, f"{self.target} mirror extension installation failed at {mirror_extensions}")
 
             status = "partial" if cli_returncode not in (0, None) else "ok"
+            generated = {
+                **build_theme_json(plan, self._theme_label(plan.mode), baseline=self.spec.color_baseline)["colors"],
+                **typo_updates,
+            }
             return AdapterResult(
                 self.target, status, True, False, f"{self.target} VSIX installed and theme selected.{cli_warning}",
                 metadata={
                     "field_capabilities": self._field_capabilities("applied"),
-                    "generated_values": build_theme_json(plan, self._theme_label(plan.mode), baseline=self.spec.color_baseline)["colors"],
+                    "generated_values": generated,
                     "theme_registration": "applied",
                     "theme_activation": "applied",
                     "theme_labels": list(self._theme_labels()),
@@ -731,6 +821,12 @@ class VSCodeFamilyAdapter:
         if not settings_path.is_file():
             return False, f"{self.target} settings not found at {settings_path}"
         settings = self._read_settings_at(settings_path)
+        typo_updates = typography_settings_updates(plan)
+        for key, expected_val in typo_updates.items():
+            if settings.get(key) != expected_val or type(settings.get(key)) is not type(expected_val):
+                return False, f"{self.target} typography setting {key} does not match Plan"
+        if not plan.has_color:
+            return True, ""
         candidates = self._registered_extension_dirs_in(extensions_dir)
         extension_dir = preferred_dir if preferred_dir in candidates else (
             max(candidates, key=lambda path: path.stat().st_mtime) if candidates else None
@@ -756,7 +852,10 @@ class VSCodeFamilyAdapter:
         return True, ""
 
     def verify(self, plan: Plan) -> AdapterResult:
-        if not self.spec.color_baseline:
+        typo_updates = typography_settings_updates(plan)
+        if not plan.has_color and not typo_updates:
+            return AdapterResult(self.target, "skipped", False, False, f"{self.target} has no applicable fields for this Plan")
+        if plan.has_color and not self.spec.color_baseline:
             return AdapterResult(self.target, "skipped", False, False, "Workbench color baseline is unverified")
         try:
             ok, error_message = self._verify_instance_target(plan, self.spec.settings_path, self.spec.extensions_dir, self._extension_dir)
@@ -766,6 +865,18 @@ class VSCodeFamilyAdapter:
                 m_ok, m_error = self._verify_instance_target(plan, mirror_settings, mirror_extensions)
                 if not m_ok:
                     return AdapterResult(self.target, "failed", False, False, m_error)
+            if not plan.has_color:
+                return AdapterResult(
+                    self.target,
+                    "ok",
+                    False,
+                    True,
+                    f"{self.target} typography settings verified",
+                    metadata={
+                        "field_capabilities": self._field_capabilities("verified"),
+                        "generated_values": dict(typo_updates),
+                    },
+                )
             settings = self._read_settings()
             ai_supported = self.spec.ai_panel_supported if self.spec.ai_panel_supported is not None else (self.target == "vscode")
             if ai_supported:
@@ -774,6 +885,10 @@ class VSCodeFamilyAdapter:
             else:
                 status = "partial"
                 message = f"{self.target} registration and active theme verified; AI-specific panels are outside standard theme fields"
+            generated = {
+                **build_theme_json(plan, self._theme_label(plan.mode), baseline=self.spec.color_baseline)["colors"],
+                **typo_updates,
+            }
             return AdapterResult(
                 self.target,
                 status,
@@ -782,7 +897,7 @@ class VSCodeFamilyAdapter:
                 message,
                 metadata={
                     "field_capabilities": self._field_capabilities("verified"),
-                    "generated_values": build_theme_json(plan, self._theme_label(plan.mode), baseline=self.spec.color_baseline)["colors"],
+                    "generated_values": generated,
                     "theme_registration": "verified",
                     "theme_activation": "verified",
                     "theme_labels": list(self._theme_labels()),
@@ -794,6 +909,16 @@ class VSCodeFamilyAdapter:
 
     def rollback(self, backup_dir: Path, metadata: Mapping[str, Any] | None = None) -> AdapterResult:
         state_path = backup_dir / f"{self.target}-settings-state.json"
+        managed_path = backup_dir / f"{self.target}-managed.json"
+        if managed_path.is_file():
+            managed = json.loads(managed_path.read_text(encoding="utf-8"))
+        elif getattr(self, "_last_managed", None) is not None:
+            managed = dict(self._last_managed)
+        else:
+            managed = {"color": True, "typography_keys": []}
+        restore_color = bool(managed.get("color", True))
+        allowed_keys = set(_MANAGED_SETTINGS_KEYS if restore_color else ()) | set(managed.get("typography_keys", ()))
+
         backup = backup_dir / f"{self.target}-settings.json"
         primary_existed = True
         primary_entries: Mapping[str, Any] | None = None
@@ -804,7 +929,7 @@ class VSCodeFamilyAdapter:
                 primary_existed = bool(loaded_state.get("primary_exists", True))
                 raw_primary_entries = loaded_state.get("primary_entries")
                 if isinstance(raw_primary_entries, dict):
-                    primary_entries = raw_primary_entries
+                    primary_entries = {k: v for k, v in raw_primary_entries.items() if k in allowed_keys}
                 mirror_states = list(loaded_state.get("mirrors", []))
             except (OSError, json.JSONDecodeError):
                 primary_existed = True
@@ -817,7 +942,7 @@ class VSCodeFamilyAdapter:
                 primary_existed,
                 primary_entries,
             )
-            extensions_restored = self._restore_extension_state(backup_dir)
+            extensions_restored = self._restore_extension_state(backup_dir) if restore_color else True
             restored = primary_settings_restored and extensions_restored
 
             mirror_state_by_idx = {int(item["index"]): item for item in mirror_states if isinstance(item, dict) and "index" in item}
@@ -826,9 +951,14 @@ class VSCodeFamilyAdapter:
                 m_backup = backup_dir / f"{prefix}-settings.json"
                 m_state = mirror_state_by_idx.get(idx, {})
                 m_existed = bool(m_state.get("settings_exists", m_backup.is_file()))
-                m_entries = m_state.get("settings_entries") if isinstance(m_state.get("settings_entries"), dict) else None
+                raw_m_entries = m_state.get("settings_entries")
+                m_entries = (
+                    {k: v for k, v in raw_m_entries.items() if k in allowed_keys}
+                    if isinstance(raw_m_entries, dict)
+                    else None
+                )
                 m_settings_ok = self._restore_settings_file(mirror_settings, m_backup, m_existed, m_entries)
-                m_ext_ok = self._restore_extension_state_in(mirror_extensions, backup_dir, prefix)
+                m_ext_ok = self._restore_extension_state_in(mirror_extensions, backup_dir, prefix) if restore_color else True
                 restored = restored and m_settings_ok and m_ext_ok
             return AdapterResult(self.target, "ok" if restored else "failed", True, restored, f"{self.target} settings and extension restored")
         except OSError as error:

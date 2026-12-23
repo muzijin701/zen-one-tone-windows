@@ -19,27 +19,30 @@ from .github_copilot_presets import (
     match_github_copilot_preset,
     preset_distances,
 )
-from .dsh_theme import DSH_VERSION
+from .dsh_theme import DSH_SUPPORTED_VERSIONS
 from .inventory import expected_capabilities
 from .editor_instance import validate_editor_instance
 from .storage import atomic_write_text, validate_safe_component
+from .typography import normalize_typography
 
 APPEARANCE_POLICY = {
-    "revision": "2026-12-05.v20",
+    "revision": "2026-12-23.v21",
     "palette_algorithm": "continuous-srgb-v2",
     "windows.EnableTransparency": 0,
     "windows.taskbar_custom_mode": "shell_dark_preserve_app_mode",
     "windows.single_value_surfaces": "mode_independent_seed_derived_with_idesktopwallpaper",
+    "windows.scaling": "non_admin_text_scale_and_per_monitor_dpi",
     "antigravity.hub_surface": "mode_independent_seed_derived",
     "terminal": "system-following paired themes and schemes; solid profiles and unfocused appearances; adaptive PSReadLine colors",
     "chatgpt-app.appearanceTheme": "system",
     "matlab.MATLABTheme": "System",
     "matlab.contrast_guard": "body>=7.0;syntax>=4.5-across-surface-and-highlights",
-    "chrome": "native_preferences_system_following_tonal_spot_primary_account_sync_isolation",
+    "chrome": "native_preferences_local_only_no_sync_toggle_mutation",
     "github-copilot": "preset_matched_system_following_sqlite_field_level",
     "deepseek-harness": "desktop_profile_system_mode_dual_token_bundle_managed_shutdown",
+    "typography": "decoupled_optional_fields_and_non_admin_scaling",
     "live_process_shutdown": "graceful_3s_then_force_no_relaunch",
-    "fonts": "preserve; repair missing ChatGPT fonts tables only",
+    "fonts": "manage_requested_dimensions_preserve_unspecified",
     "app_mode_auto_colorization_high_contrast": "preserve",
 }
 
@@ -51,7 +54,7 @@ class PlanIntegrityError(ValueError):
 @dataclass(frozen=True)
 class Plan:
     id: str
-    seed_color: str
+    seed_color: str | None
     mode: str
     targets: tuple[str, ...]
     created_at: str
@@ -60,6 +63,15 @@ class Plan:
     field_capabilities: dict[str, dict[str, str]] = field(default_factory=dict)
     target_instances: dict[str, dict[str, Any]] = field(default_factory=dict)
     appearance_policy: dict[str, Any] = field(default_factory=lambda: dict(APPEARANCE_POLICY))
+    typography: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def has_color(self) -> bool:
+        return self.seed_color is not None
+
+    @property
+    def has_typography(self) -> bool:
+        return bool(self.typography)
 
     def palette_for(self, mode: str) -> dict[str, str]:
         if mode not in {"light", "dark"}:
@@ -76,6 +88,7 @@ class Plan:
             "mode": self.mode,
             "targets": list(self.targets),
             "palettes": {mode: dict(palette) for mode, palette in self.palettes.items()},
+            "typography": dict(self.typography),
             "field_capabilities": {target: dict(fields) for target, fields in self.field_capabilities.items()},
             "target_instances": {target: dict(instance) for target, instance in self.target_instances.items()},
             "created_at": self.created_at,
@@ -102,6 +115,8 @@ def _new_id(prefix: str) -> str:
 
 
 def copilot_preset_requires_opt_in(plan: Plan) -> bool:
+    if not plan.has_color:
+        return False
     instance = plan.target_instances.get("github-copilot", {})
     return instance.get("preset_outside_tolerance") is True and instance.get("allow_distant_preset") is not True
 
@@ -116,7 +131,7 @@ def copilot_preset_skip_message(plan: Plan) -> str:
 
 
 def create_plan(
-    seed_color: str,
+    seed_color: str | None,
     targets: Iterable[str],
     plan_id: str | None = None,
     created_at: datetime | None = None,
@@ -124,8 +139,15 @@ def create_plan(
     target_instances: Mapping[str, Mapping[str, Any]] | None = None,
     *,
     allow_distant_copilot_preset: bool = False,
+    typography: Mapping[str, Any] | None = None,
 ) -> Plan:
-    normalized_seed = "#" + "".join(f"{channel:02X}" for channel in parse_hex_color(seed_color))
+    normalized_typography = normalize_typography(typography)
+    normalized_seed: str | None = None
+    palettes: dict[str, dict[str, str]] = {}
+    if seed_color is not None:
+        normalized_seed = "#" + "".join(f"{channel:02X}" for channel in parse_hex_color(seed_color))
+    if normalized_seed is None and not normalized_typography:
+        raise ValueError("At least one appearance dimension (--seed-color or typography/scaling options) is required")
     normalized_targets = tuple(sorted({
         validate_safe_component(target.strip(), "target")
         for target in targets
@@ -137,15 +159,16 @@ def create_plan(
     safe_plan_id = validate_safe_component(plan_id, "plan_id") if plan_id else _new_id("plan")
     if mode not in {"light", "dark"}:
         raise ValueError("mode must be 'light' or 'dark'")
-    palettes = generate_mode_palettes(normalized_seed)
-    coherence_errors = validate_mode_coherence(normalized_seed, palettes)
-    if coherence_errors:
-        raise ValueError("Generated palettes failed Mode coherence validation: " + "; ".join(coherence_errors))
+    if normalized_seed is not None:
+        palettes = generate_mode_palettes(normalized_seed)
+        coherence_errors = validate_mode_coherence(normalized_seed, palettes)
+        if coherence_errors:
+            raise ValueError("Generated palettes failed Mode coherence validation: " + "; ".join(coherence_errors))
     normalized_instances = {
         target: dict(instance)
         for target, instance in (target_instances or {}).items()
     }
-    if "github-copilot" in normalized_targets:
+    if normalized_seed is not None and "github-copilot" in normalized_targets:
         copilot_instance = normalized_instances.get("github-copilot")
         if isinstance(copilot_instance, dict) and copilot_instance.get("status") == "ok":
             matched_preset, matched_score = match_github_copilot_preset(normalized_seed, palettes=palettes)
@@ -159,13 +182,19 @@ def create_plan(
             copilot_instance["preset_catalog_version"] = GITHUB_COPILOT_CATALOG_VERSION
             copilot_instance["light_bg"] = matched_preset.light_bg
             copilot_instance["dark_bg"] = matched_preset.dark_bg
-    capabilities = expected_capabilities(normalized_targets, normalized_instances)
+    capabilities = expected_capabilities(
+        normalized_targets,
+        normalized_instances,
+        has_color=normalized_seed is not None,
+        typography=normalized_typography,
+    )
     payload = {
         "id": safe_plan_id,
         "seed_color": normalized_seed,
         "mode": mode,
         "targets": list(normalized_targets),
         "palettes": palettes,
+        "typography": normalized_typography,
         "field_capabilities": capabilities,
         "target_instances": normalized_instances,
         "created_at": timestamp,
@@ -181,6 +210,7 @@ def create_plan(
         palettes=palettes,
         field_capabilities=payload["field_capabilities"],
         target_instances=payload["target_instances"],
+        typography=normalized_typography,
     )
 
 
@@ -210,29 +240,42 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
         raise PlanIntegrityError(f"legacy single-palette Plan {plan_id} must be recreated through Preview")
     if payload.get("appearance_policy") != APPEARANCE_POLICY:
         raise PlanIntegrityError(f"Plan {plan_id} must be recreated through Preview for the current appearance policy")
-    required = {"id", "seed_color", "mode", "targets", "palettes", "created_at", "hash", "target_instances"}
+    required = {"id", "seed_color", "mode", "targets", "palettes", "typography", "created_at", "hash", "target_instances"}
     missing = required - payload.keys()
     if missing:
         raise PlanIntegrityError(f"Plan is missing fields: {', '.join(sorted(missing))}")
     if payload.get("mode") not in {"light", "dark"}:
         raise PlanIntegrityError(f"Plan mode is invalid for {plan_id}")
-    palettes = payload.get("palettes")
-    if not isinstance(palettes, dict) or set(palettes) != {"light", "dark"}:
-        raise PlanIntegrityError(f"Plan must contain exactly light and dark palettes for {plan_id}")
     try:
-        parse_hex_color(payload["seed_color"])
+        normalized_typography = normalize_typography(payload.get("typography"))
     except ValueError as error:
-        raise PlanIntegrityError(f"Plan Seed Color is invalid: {error}") from error
-    required_palette_keys = set(REQUIRED_KEYS) | {"surface_subtle", "surface_raised"}
-    for mode, palette in palettes.items():
-        if not isinstance(palette, dict) or set(palette) < required_palette_keys:
-            raise PlanIntegrityError(f"Plan {mode} palette is incomplete for {plan_id}")
-        errors = validate_palette(palette, mode=mode)
-        if errors:
-            raise PlanIntegrityError(f"Plan {mode} palette is invalid: {'; '.join(errors)}")
-    coherence_errors = validate_mode_coherence(payload["seed_color"], palettes)
-    if coherence_errors:
-        raise PlanIntegrityError(f"Plan palettes are incoherent for {plan_id}: {'; '.join(coherence_errors)}")
+        raise PlanIntegrityError(f"Plan typography is invalid for {plan_id}: {error}") from error
+    if payload.get("typography") != normalized_typography:
+        raise PlanIntegrityError(f"Plan typography is not canonical for {plan_id}")
+    seed_color = payload.get("seed_color")
+    palettes = payload.get("palettes")
+    if seed_color is None and not normalized_typography:
+        raise PlanIntegrityError(f"Plan must specify seed_color or typography for {plan_id}")
+    if seed_color is not None:
+        if not isinstance(palettes, dict) or set(palettes) != {"light", "dark"}:
+            raise PlanIntegrityError(f"Plan must contain exactly light and dark palettes for {plan_id}")
+        try:
+            parse_hex_color(seed_color)
+        except ValueError as error:
+            raise PlanIntegrityError(f"Plan Seed Color is invalid: {error}") from error
+        required_palette_keys = set(REQUIRED_KEYS) | {"surface_subtle", "surface_raised"}
+        for mode, palette in palettes.items():
+            if not isinstance(palette, dict) or set(palette) < required_palette_keys:
+                raise PlanIntegrityError(f"Plan {mode} palette is incomplete for {plan_id}")
+            errors = validate_palette(palette, mode=mode)
+            if errors:
+                raise PlanIntegrityError(f"Plan {mode} palette is invalid: {'; '.join(errors)}")
+        coherence_errors = validate_mode_coherence(seed_color, palettes)
+        if coherence_errors:
+            raise PlanIntegrityError(f"Plan palettes are incoherent for {plan_id}: {'; '.join(coherence_errors)}")
+    else:
+        if not isinstance(palettes, dict) or palettes:
+            raise PlanIntegrityError(f"Typography-only Plan must have empty palettes for {plan_id}")
     expected_hash = payload.get("hash", "")
     actual_hash = compute_plan_hash(payload)
     if expected_hash != actual_hash:
@@ -277,7 +320,7 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
             else ("config_path",) if target == "chatgpt-app"
             else ("settings_path", "release") if target == "matlab"
             else ("preferences_path", "profile") if target == "chrome"
-            else ("data_db_path", "preset_name") if target == "github-copilot"
+            else (("data_db_path", "preset_name") if seed_color is not None else ("data_db_path",)) if target == "github-copilot"
             else ("home", "executable") if target == "deepseek-harness"
             else ("executable", "settings_path", "extensions_dir")
         )
@@ -287,18 +330,6 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
             if not Path(str(instance["config_path"])).is_absolute():
                 raise PlanIntegrityError(f"Plan chatgpt-app config_path must be absolute for {plan_id}")
         if target == "chrome" and status == "ok":
-            required = instance.get("sync_isolation_required")
-            mode = instance.get("sync_mode")
-            fingerprint = instance.get("account_fingerprint")
-            if type(required) is not bool or mode not in ("local", "legacy", "account"):
-                raise PlanIntegrityError(f"Plan chrome sync policy is invalid for {plan_id}")
-            has_fingerprint = isinstance(fingerprint, str) and re.fullmatch(r"[0-9a-f]{64}", fingerprint) is not None
-            if (
-                (fingerprint is not None and not has_fingerprint)
-                or (mode == "local" and (required or fingerprint is not None))
-                or (mode == "account" and (not required or not has_fingerprint))
-            ):
-                raise PlanIntegrityError(f"Plan chrome sync binding is invalid for {plan_id}")
             if not Path(str(instance["preferences_path"])).is_absolute():
                 raise PlanIntegrityError(f"Plan chrome preferences_path must be absolute for {plan_id}")
             if not str(instance["profile"]).strip():
@@ -306,28 +337,29 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
         if target == "github-copilot" and status == "ok":
             if not Path(str(instance["data_db_path"])).is_absolute():
                 raise PlanIntegrityError(f"Plan github-copilot data_db_path must be absolute for {plan_id}")
-            if str(instance["preset_name"]) not in GITHUB_COPILOT_PRESETS_BY_NAME:
-                raise PlanIntegrityError(f"Plan github-copilot preset_name is invalid for {plan_id}")
-            preset = GITHUB_COPILOT_PRESETS_BY_NAME[str(instance["preset_name"])]
-            distances = preset_distances(palettes, preset)
-            mean_distance = sum(distances.values()) / len(distances)
-            should_skip = mean_distance > COPILOT_MAX_MEAN_DISTANCE or max(distances.values()) > COPILOT_MAX_ROLE_DISTANCE
-            if (
-                type(instance.get("allow_distant_preset")) is not bool
-                or instance.get("preset_outside_tolerance") is not should_skip
-                or instance.get("preset_score") != round(mean_distance, 6)
-                or instance.get("preset_distances") != {role: round(distance, 6) for role, distance in distances.items()}
-            ):
-                raise PlanIntegrityError(f"Plan github-copilot preset distance policy is invalid for {plan_id}")
-            schema_version = instance.get("schema_version")
-            if type(schema_version) is not int or schema_version != THEME_SETTINGS_VERSION:
-                raise PlanIntegrityError(f"Plan github-copilot schema_version is invalid for {plan_id}")
-            if instance.get("preset_catalog_version") != GITHUB_COPILOT_CATALOG_VERSION:
-                raise PlanIntegrityError(f"Plan github-copilot preset_catalog_version is invalid for {plan_id}")
+            if seed_color is not None:
+                if str(instance["preset_name"]) not in GITHUB_COPILOT_PRESETS_BY_NAME:
+                    raise PlanIntegrityError(f"Plan github-copilot preset_name is invalid for {plan_id}")
+                preset = GITHUB_COPILOT_PRESETS_BY_NAME[str(instance["preset_name"])]
+                distances = preset_distances(palettes, preset)
+                mean_distance = sum(distances.values()) / len(distances)
+                should_skip = mean_distance > COPILOT_MAX_MEAN_DISTANCE or max(distances.values()) > COPILOT_MAX_ROLE_DISTANCE
+                if (
+                    type(instance.get("allow_distant_preset")) is not bool
+                    or instance.get("preset_outside_tolerance") is not should_skip
+                    or instance.get("preset_score") != round(mean_distance, 6)
+                    or instance.get("preset_distances") != {role: round(distance, 6) for role, distance in distances.items()}
+                ):
+                    raise PlanIntegrityError(f"Plan github-copilot preset distance policy is invalid for {plan_id}")
+                schema_version = instance.get("schema_version")
+                if type(schema_version) is not int or schema_version != THEME_SETTINGS_VERSION:
+                    raise PlanIntegrityError(f"Plan github-copilot schema_version is invalid for {plan_id}")
+                if instance.get("preset_catalog_version") != GITHUB_COPILOT_CATALOG_VERSION:
+                    raise PlanIntegrityError(f"Plan github-copilot preset_catalog_version is invalid for {plan_id}")
         if target == "deepseek-harness" and status == "ok":
             if (
                 not all(Path(instance[key]).is_absolute() for key in required_instance_keys)
-                or instance.get("version") != DSH_VERSION
+                or instance.get("version") not in DSH_SUPPORTED_VERSIONS
                 or type(instance.get("install_bundle")) is not bool
                 or not re.fullmatch(r"[a-f0-9]{64}", str(instance.get("bundle_sha256", "")))
             ):
@@ -349,7 +381,12 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
                 raise PlanIntegrityError(f"Plan terminal capability is invalid for {plan_id}")
             if native["status"] == "supported" and any(not isinstance(native.get(key), str) or not native[key] for key in ("executable", "version")):
                 raise PlanIntegrityError(f"Plan terminal capability evidence is missing for {plan_id}")
-    expected = expected_capabilities(payload["targets"], target_instances)
+    expected = expected_capabilities(
+        payload["targets"],
+        target_instances,
+        has_color=seed_color is not None,
+        typography=normalized_typography,
+    )
     if field_capabilities != expected:
         raise PlanIntegrityError(f"Plan {plan_id} field contract changed; recreate through Preview")
     return Plan(
@@ -362,4 +399,5 @@ def load_plan(plan_id: str, plans_dir: Path) -> Plan:
         palettes=payload["palettes"],
         field_capabilities=field_capabilities,
         target_instances=target_instances,
+        typography=normalized_typography,
     )

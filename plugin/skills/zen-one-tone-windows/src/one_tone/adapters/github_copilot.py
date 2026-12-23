@@ -23,6 +23,7 @@ from ..github_copilot_presets import (
 from ..inventory import inventory_groups, inventory_report
 from ..palette import parse_hex_color
 from ..storage import atomic_write_text
+from ..typography import effective_copilot_scales
 from .antigravity import detect_windows_app_mode
 from .base import (
     AdapterResult,
@@ -39,8 +40,10 @@ if TYPE_CHECKING:
 
 GITHUB_COPILOT_SCHEMA_V1 = "github-copilot-app-state-v7"
 THEME_SETTINGS_KEY = "theme-settings-v2"
+THEME_APP_STATE_KEY = "theme-app-state-v1"
 FIRST_PAINT_KEY = "native-first-paint-theme-v1"
 _MANAGED_STATE_KEYS: tuple[str, ...] = ("themeName", "mode", "terminalMode")
+_SCALE_STATE_KEYS: tuple[str, ...] = ("uiFontScale", "codeFontScale")
 _DEFAULT_THEME_STATE: dict[str, Any] = {
     "themeName": "GitHub",
     "imageTheme": None,
@@ -126,19 +129,26 @@ def _preset_for_plan(plan: Plan, instance: Mapping[str, Any] | None = None) -> t
 def _generated_values(plan: Plan) -> dict[str, Any]:
     from ..plan import copilot_preset_requires_opt_in
 
-    if copilot_preset_requires_opt_in(plan):
-        return {}
-    preset, _ = _preset_for_plan(plan)
-    return {
-        "app_state.theme-settings-v2.state.themeName": preset.name,
-        "app_state.theme-settings-v2.state.mode": "system",
-        "app_state.theme-settings-v2.state.terminalMode": "system",
-        "app_state.native-first-paint-theme-v1": {
-            "mode": "system",
-            "light_color": _first_paint_rgba(preset.light_bg),
-            "dark_color": _first_paint_rgba(preset.dark_bg),
-        },
-    }
+    values: dict[str, Any] = {}
+    if plan.has_color and not copilot_preset_requires_opt_in(plan):
+        preset, _ = _preset_for_plan(plan)
+        values.update({
+            "app_state.theme-settings-v2.state.themeName": preset.name,
+            "app_state.theme-settings-v2.state.mode": "system",
+            "app_state.theme-settings-v2.state.terminalMode": "system",
+            "app_state.native-first-paint-theme-v1": {
+                "mode": "system",
+                "light_color": _first_paint_rgba(preset.light_bg),
+                "dark_color": _first_paint_rgba(preset.dark_bg),
+            },
+        })
+    if plan.has_typography:
+        ui_scale, code_scale, _ = effective_copilot_scales(plan.typography)
+        if ui_scale is not None:
+            values["app_state.theme-settings-v2.state.uiFontScale"] = ui_scale
+        if code_scale is not None:
+            values["app_state.theme-settings-v2.state.codeFontScale"] = code_scale
+    return values
 
 
 def _read_app_state_snapshot(conn: sqlite3.Connection, *, expected_version: int = THEME_SETTINGS_VERSION) -> tuple[bool, bool, dict[str, dict[str, Any]], str]:
@@ -154,7 +164,7 @@ def _read_app_state_snapshot(conn: sqlite3.Connection, *, expected_version: int 
     has_updated_at = "updated_at" in columns
     select_cols = "key, value, updated_at" if has_updated_at else "key, value, NULL"
     rows: dict[str, dict[str, Any]] = {}
-    for key in (THEME_SETTINGS_KEY, FIRST_PAINT_KEY):
+    for key in (THEME_SETTINGS_KEY, THEME_APP_STATE_KEY, FIRST_PAINT_KEY):
         row = conn.execute(f"SELECT {select_cols} FROM app_state WHERE key = ?", (key,)).fetchone()
         if row is None:
             rows[key] = {"present": False, "raw_value": None, "updated_at": None, "parsed": None}
@@ -176,6 +186,9 @@ def _read_app_state_snapshot(conn: sqlite3.Connection, *, expected_version: int 
                 )
             if not isinstance(parsed.get("state"), dict):
                 return False, has_updated_at, {}, f"GitHub Copilot {THEME_SETTINGS_KEY}.state must be a JSON object"
+        if key == THEME_APP_STATE_KEY:
+            if not isinstance(parsed.get("state"), dict):
+                return False, has_updated_at, {}, f"GitHub Copilot {THEME_APP_STATE_KEY}.state must be a JSON object"
         rows[key] = {
             "present": True,
             "raw_value": raw_value,
@@ -206,7 +219,8 @@ def _state_digest(rows: Mapping[str, Mapping[str, Any]]) -> str:
             "raw_value": rows[key]["raw_value"],
             "updated_at": rows[key]["updated_at"],
         }
-        for key in (THEME_SETTINGS_KEY, FIRST_PAINT_KEY)
+        for key in (THEME_SETTINGS_KEY, THEME_APP_STATE_KEY, FIRST_PAINT_KEY)
+        if key in rows
     }
     encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -236,7 +250,13 @@ def discover_github_copilot_instance(
     elif env_db:
         candidate, source = _abs_unexpanded_path(Path(env_db)), "env"
     elif copilot_home:
-        candidate, source = _abs_unexpanded_path(Path(copilot_home) / "data.db"), "copilot_home"
+        raw_candidate = _abs_unexpanded_path(Path(copilot_home) / "data.db")
+        # Resolve Scoop's current -> persist junction at discovery time while preserving symlink guards on the DB file itself.
+        if raw_candidate.is_file() and not raw_candidate.is_symlink():
+            candidate = Path(os.path.realpath(str(raw_candidate)))
+        else:
+            candidate = raw_candidate
+        source = "copilot_home"
     else:
         home = userprofile if userprofile is not None else Path(os.environ.get("USERPROFILE", Path.home()))
         candidate, source = _abs_unexpanded_path(home / ".copilot" / "data.db"), "default"
@@ -245,13 +265,16 @@ def discover_github_copilot_instance(
     if not ok:
         return {"status": "skipped", "reason": reason}
     theme_row = rows[THEME_SETTINGS_KEY]
+    app_state_row = rows[THEME_APP_STATE_KEY]
     schema_version = theme_row["parsed"]["version"] if theme_row["present"] else _installed_theme_schema()
-    if schema_version is None:
+    if schema_version is None and not app_state_row["present"]:
         return {"status": "skipped", "reason": "GitHub Copilot theme row is absent and the installed app's theme schema version is unverified"}
     return {
         "status": "ok",
         "data_db_path": str(candidate),
-        "schema_version": schema_version,
+        "schema_version": schema_version if schema_version is not None else THEME_SETTINGS_VERSION,
+        "has_theme_settings": bool(theme_row["present"] or schema_version is not None),
+        "has_theme_app_state": bool(app_state_row["present"]),
         "source": source,
     }
 
@@ -305,6 +328,7 @@ class GitHubCopilotAdapter:
 
         self._frozen_instance: dict[str, Any] | None = dict(target_instance) if target_instance is not None else None
         self._cached_instance: dict[str, Any] | None = None
+        self._last_managed: dict[str, Any] | None = None
         self.data_db_path: Path | None = None
         if self._frozen_instance is not None:
             raw_path = self._frozen_instance.get("data_db_path")
@@ -428,8 +452,11 @@ class GitHubCopilotAdapter:
         if not ok:
             return False, path, {}, instance, reason
         theme = rows[THEME_SETTINGS_KEY]
+        app_state = rows[THEME_APP_STATE_KEY]
         schema_version = theme["parsed"]["version"] if theme["present"] else _installed_theme_schema()
-        if schema_version != instance.get("schema_version"):
+        if schema_version is not None and schema_version != instance.get("schema_version"):
+            return False, path, {}, instance, "GitHub Copilot theme schema version no longer matches Preview. Run Preview again."
+        if schema_version is None and not app_state["present"]:
             return False, path, {}, instance, "GitHub Copilot theme schema version no longer matches Preview. Run Preview again."
         return True, path, rows, instance, "ok"
 
@@ -461,14 +488,25 @@ class GitHubCopilotAdapter:
 
         try:
             theme_row = rows[THEME_SETTINGS_KEY]
+            all_theme_keys = (*_MANAGED_STATE_KEYS, *_SCALE_STATE_KEYS)
             if theme_row["present"]:
                 state_obj = theme_row["parsed"]["state"]
                 managed_fields = {
                     key: ({"present": True, "value": copy.deepcopy(state_obj[key])} if key in state_obj else {"present": False})
-                    for key in _MANAGED_STATE_KEYS
+                    for key in all_theme_keys
                 }
             else:
-                managed_fields = {key: {"present": False} for key in _MANAGED_STATE_KEYS}
+                managed_fields = {key: {"present": False} for key in all_theme_keys}
+
+            app_state_row = rows[THEME_APP_STATE_KEY]
+            if app_state_row["present"]:
+                as_obj = app_state_row["parsed"]["state"]
+                app_state_fields = {
+                    key: ({"present": True, "value": copy.deepcopy(as_obj[key])} if key in as_obj else {"present": False})
+                    for key in _SCALE_STATE_KEYS
+                }
+            else:
+                app_state_fields = {key: {"present": False} for key in _SCALE_STATE_KEYS}
 
             first_paint_row = rows[FIRST_PAINT_KEY]
             state_payload = {
@@ -481,6 +519,12 @@ class GitHubCopilotAdapter:
                     "updated_at": theme_row["updated_at"],
                     "raw_value": theme_row["raw_value"],
                     "managed_fields": managed_fields,
+                },
+                "theme_app_state": {
+                    "present": bool(app_state_row["present"]),
+                    "updated_at": app_state_row["updated_at"],
+                    "raw_value": app_state_row["raw_value"],
+                    "managed_fields": app_state_fields,
                 },
                 "first_paint": {
                     "present": bool(first_paint_row["present"]),
@@ -543,10 +587,19 @@ class GitHubCopilotAdapter:
                 )
             return self._skip(reason)
 
-        try:
-            preset, score = _preset_for_plan(plan, instance if self._frozen_instance is not None else None)
-        except ValueError as error:
-            return self._fail(str(error), aborted_before_write=True)
+        ui_scale, code_scale, scale_approximated = effective_copilot_scales(plan.typography)
+        want_scales = ui_scale is not None or code_scale is not None
+        want_color = plan.has_color and bool(instance.get("has_theme_settings", True))
+        if not want_color and not want_scales:
+            return self._skip("GitHub Copilot has no applicable verified fields for this Plan", instance=instance)
+
+        preset: GitHubCopilotPreset | None = None
+        score: float | None = None
+        if want_color:
+            try:
+                preset, score = _preset_for_plan(plan, instance if self._frozen_instance is not None else None)
+            except ValueError as error:
+                return self._fail(str(error), aborted_before_write=True)
 
         blocked, block_reason, was_closed = self._ensure_process_stopped()
         if blocked:
@@ -565,6 +618,13 @@ class GitHubCopilotAdapter:
             return self._fail(f"GitHub Copilot app_state changed since snapshot: {path}", aborted_before_write=True)
 
         committed = False
+        managed_info = {
+            "color": plan.has_color,
+            "scale_keys": [k for k, v in (("uiFontScale", ui_scale), ("codeFontScale", code_scale)) if v is not None],
+        }
+        self._last_managed = managed_info
+        if backup_dir is not None:
+            atomic_write_text(backup_dir / "github-copilot-managed.json", json.dumps(managed_info, sort_keys=True))
         try:
             with contextlib.closing(sqlite3.connect(str(path), timeout=1.0, isolation_level=None)) as conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -581,40 +641,76 @@ class GitHubCopilotAdapter:
                     if expected_snapshot is not None and (_norm_path(path), _state_digest(locked_rows)) != expected_snapshot:
                         raise _WriteTargetRedirectedError(f"GitHub Copilot app_state changed concurrently before write: {path}")
 
-                    theme_entry = locked_rows[THEME_SETTINGS_KEY]
-                    if theme_entry["present"]:
-                        theme_payload = copy.deepcopy(theme_entry["parsed"])
-                    else:
-                        schema_version = _installed_theme_schema()
-                        if schema_version != instance["schema_version"]:
-                            raise _WriteTargetRedirectedError("GitHub Copilot installed theme schema version changed before write")
-                        theme_payload = {"state": dict(_DEFAULT_THEME_STATE), "version": schema_version}
-                    state_section = theme_payload["state"]
-                    state_section["themeName"] = preset.name
-                    state_section["mode"] = "system"
-                    state_section["terminalMode"] = "system"
-
-                    tone = self._effective_tone()
-                    first_paint_payload = {
-                        "mode": "system",
-                        "tone": tone,
-                        "color": _first_paint_rgba(preset.light_bg if tone == "light" else preset.dark_bg),
-                    }
                     now_iso = _utc_now_iso()
-                    _upsert_app_state(
-                        conn,
-                        has_updated_at=has_updated_at,
-                        key=THEME_SETTINGS_KEY,
-                        raw_value=json.dumps(theme_payload, ensure_ascii=False, separators=(",", ":")),
-                        updated_at=now_iso,
-                    )
-                    _upsert_app_state(
-                        conn,
-                        has_updated_at=has_updated_at,
-                        key=FIRST_PAINT_KEY,
-                        raw_value=json.dumps(first_paint_payload, ensure_ascii=False, separators=(",", ":")),
-                        updated_at=now_iso,
-                    )
+                    theme_entry = locked_rows[THEME_SETTINGS_KEY]
+                    app_state_entry = locked_rows[THEME_APP_STATE_KEY]
+
+                    if plan.has_color and preset is not None:
+                        if theme_entry["present"]:
+                            theme_payload = copy.deepcopy(theme_entry["parsed"])
+                        else:
+                            schema_version = _installed_theme_schema()
+                            if schema_version != instance["schema_version"]:
+                                raise _WriteTargetRedirectedError("GitHub Copilot installed theme schema version changed before write")
+                            theme_payload = {"state": dict(_DEFAULT_THEME_STATE), "version": schema_version}
+                        state_section = theme_payload["state"]
+                        state_section["themeName"] = preset.name
+                        state_section["mode"] = "system"
+                        state_section["terminalMode"] = "system"
+                        if ui_scale is not None:
+                            state_section["uiFontScale"] = ui_scale
+                        if code_scale is not None:
+                            state_section["codeFontScale"] = code_scale
+
+                        tone = self._effective_tone()
+                        first_paint_payload = {
+                            "mode": "system",
+                            "tone": tone,
+                            "color": _first_paint_rgba(preset.light_bg if tone == "light" else preset.dark_bg),
+                        }
+                        _upsert_app_state(
+                            conn,
+                            has_updated_at=has_updated_at,
+                            key=THEME_SETTINGS_KEY,
+                            raw_value=json.dumps(theme_payload, ensure_ascii=False, separators=(",", ":")),
+                            updated_at=now_iso,
+                        )
+                        _upsert_app_state(
+                            conn,
+                            has_updated_at=has_updated_at,
+                            key=FIRST_PAINT_KEY,
+                            raw_value=json.dumps(first_paint_payload, ensure_ascii=False, separators=(",", ":")),
+                            updated_at=now_iso,
+                        )
+                    elif want_scales and theme_entry["present"]:
+                        theme_payload = copy.deepcopy(theme_entry["parsed"])
+                        if ui_scale is not None:
+                            theme_payload["state"]["uiFontScale"] = ui_scale
+                        if code_scale is not None:
+                            theme_payload["state"]["codeFontScale"] = code_scale
+                        _upsert_app_state(
+                            conn,
+                            has_updated_at=has_updated_at,
+                            key=THEME_SETTINGS_KEY,
+                            raw_value=json.dumps(theme_payload, ensure_ascii=False, separators=(",", ":")),
+                            updated_at=now_iso,
+                        )
+
+                    if want_scales and app_state_entry["present"]:
+                        app_payload = copy.deepcopy(app_state_entry["parsed"])
+                        if ui_scale is not None:
+                            app_payload["state"]["uiFontScale"] = ui_scale
+                        if code_scale is not None:
+                            app_payload["state"]["codeFontScale"] = code_scale
+                        _upsert_app_state(
+                            conn,
+                            has_updated_at=has_updated_at,
+                            key=THEME_APP_STATE_KEY,
+                            raw_value=json.dumps(app_payload, ensure_ascii=False, separators=(",", ":")),
+                            updated_at=now_iso,
+                        )
+                    elif want_scales and not plan.has_color and not theme_entry["present"]:
+                        raise _WriteTargetRedirectedError("GitHub Copilot app_state has neither theme-settings-v2 nor theme-app-state-v1")
 
                     blocked_commit, block_commit_reason = self._is_process_blocked()
                     if blocked_commit:
@@ -634,19 +730,25 @@ class GitHubCopilotAdapter:
                 aborted_before_write=not committed,
             )
 
+        status = "partial" if (plan.has_color or scale_approximated) else "ok"
+        msg = (
+            f"GitHub Copilot desktop preset '{preset.name}' applied (approximate match for Seed Color {plan.seed_color}; follows system Light/Dark)"
+            if plan.has_color and preset is not None
+            else "GitHub Copilot desktop font scale updated"
+        )
         return AdapterResult(
             self.target,
-            "partial",
+            status,
             True,
             False,
-            f"GitHub Copilot desktop preset '{preset.name}' applied (approximate match for Seed Color {plan.seed_color}; follows system Light/Dark)",
+            msg,
             requires_user_action=False,
             version=GITHUB_COPILOT_SCHEMA_V1,
             metadata=self._metadata(
                 plan,
                 "applied",
                 target_instance=instance,
-                matched_preset=preset.name,
+                matched_preset=preset.name if preset is not None else None,
                 preset_score=score,
             ),
         )
@@ -667,54 +769,81 @@ class GitHubCopilotAdapter:
                 metadata=self._metadata(plan, "failed", target_instance={"status": "skipped", "reason": reason}),
             )
 
-        try:
-            preset, score = _preset_for_plan(plan, instance if self._frozen_instance is not None else None)
-        except ValueError as error:
-            return self._fail(f"GitHub Copilot verify failed: {error}")
+        ui_scale, code_scale, scale_approximated = effective_copilot_scales(plan.typography)
+        want_scales = ui_scale is not None or code_scale is not None
+        if not plan.has_color and not want_scales:
+            return self._skip("GitHub Copilot has no applicable fields for this Plan", instance=instance)
 
+        preset: GitHubCopilotPreset | None = None
+        score: float | None = None
         mismatches: list[str] = []
-        theme_entry = rows[THEME_SETTINGS_KEY]
-        if not theme_entry["present"]:
-            mismatches.append(THEME_SETTINGS_KEY)
-        else:
-            state = theme_entry["parsed"]["state"]
-            if state.get("themeName") != preset.name:
-                mismatches.append("app_state.theme-settings-v2.state.themeName")
-            if state.get("mode") != "system":
-                mismatches.append("app_state.theme-settings-v2.state.mode")
-            if state.get("terminalMode") != "system":
-                mismatches.append("app_state.theme-settings-v2.state.terminalMode")
+        if plan.has_color:
+            try:
+                preset, score = _preset_for_plan(plan, instance if self._frozen_instance is not None else None)
+            except ValueError as error:
+                return self._fail(f"GitHub Copilot verify failed: {error}")
+            theme_entry = rows[THEME_SETTINGS_KEY]
+            if not theme_entry["present"]:
+                mismatches.append(THEME_SETTINGS_KEY)
+            else:
+                state = theme_entry["parsed"]["state"]
+                if state.get("themeName") != preset.name:
+                    mismatches.append("app_state.theme-settings-v2.state.themeName")
+                if state.get("mode") != "system":
+                    mismatches.append("app_state.theme-settings-v2.state.mode")
+                if state.get("terminalMode") != "system":
+                    mismatches.append("app_state.theme-settings-v2.state.terminalMode")
 
-        first_paint_entry = rows[FIRST_PAINT_KEY]
-        if not first_paint_entry["present"]:
-            mismatches.append("app_state.native-first-paint-theme-v1")
-        else:
-            fp = first_paint_entry["parsed"]
-            tone = fp.get("tone")
-            color = fp.get("color")
-            expected_colors = {
-                "light": _first_paint_rgba(preset.light_bg),
-                "dark": _first_paint_rgba(preset.dark_bg),
-            }
-            if (
-                fp.get("mode") != "system"
-                or tone not in {"light", "dark"}
-                or not isinstance(color, list)
-                or len(color) != 4
-                or not all(_is_strict_int(c) and 0 <= c <= 255 for c in color)
-                or color != expected_colors[tone]
-            ):
+            first_paint_entry = rows[FIRST_PAINT_KEY]
+            if not first_paint_entry["present"]:
                 mismatches.append("app_state.native-first-paint-theme-v1")
+            else:
+                fp = first_paint_entry["parsed"]
+                tone = fp.get("tone")
+                color = fp.get("color")
+                expected_colors = {
+                    "light": _first_paint_rgba(preset.light_bg),
+                    "dark": _first_paint_rgba(preset.dark_bg),
+                }
+                if (
+                    fp.get("mode") != "system"
+                    or tone not in {"light", "dark"}
+                    or not isinstance(color, list)
+                    or len(color) != 4
+                    or not all(_is_strict_int(c) and 0 <= c <= 255 for c in color)
+                    or color != expected_colors[tone]
+                ):
+                    mismatches.append("app_state.native-first-paint-theme-v1")
+
+        if want_scales:
+            checked_any = False
+            for row_key in (THEME_SETTINGS_KEY, THEME_APP_STATE_KEY):
+                entry = rows[row_key]
+                if not entry["present"]:
+                    continue
+                checked_any = True
+                st = entry["parsed"]["state"]
+                if ui_scale is not None and (not _is_strict_int(st.get("uiFontScale")) or st.get("uiFontScale") != ui_scale):
+                    mismatches.append(f"app_state.{row_key}.state.uiFontScale")
+                if code_scale is not None and (not _is_strict_int(st.get("codeFontScale")) or st.get("codeFontScale") != code_scale):
+                    mismatches.append(f"app_state.{row_key}.state.codeFontScale")
+            if not checked_any:
+                mismatches.append(THEME_APP_STATE_KEY)
 
         verified = not mismatches
+        status = ("partial" if (plan.has_color or scale_approximated) else "ok") if verified else "failed"
         msg = (
-            f"GitHub Copilot desktop preset '{preset.name}' verified (preset-approximated; custom Seed Color palette unsupported); rendering untested"
+            (
+                f"GitHub Copilot desktop preset '{preset.name}' verified (preset-approximated; custom Seed Color palette unsupported); rendering untested"
+                if plan.has_color and preset is not None
+                else "GitHub Copilot desktop font scale verified; rendering untested"
+            )
             if verified
             else f"GitHub Copilot app_state mismatch ({', '.join(mismatches)}); rendering untested"
         )
         return AdapterResult(
             self.target,
-            "partial" if verified else "failed",
+            status,
             False,
             verified,
             msg,
@@ -724,7 +853,7 @@ class GitHubCopilotAdapter:
                 plan,
                 "verified" if verified else "failed",
                 target_instance=instance,
-                matched_preset=preset.name,
+                matched_preset=preset.name if preset is not None else None,
                 preset_score=score,
             ),
         )
@@ -795,7 +924,19 @@ class GitHubCopilotAdapter:
             return self._fail(block_reason)
 
         theme_snap = state["theme_settings"]
+        app_state_snap = state.get("theme_app_state") if isinstance(state.get("theme_app_state"), dict) else None
         fp_snap = state["first_paint"]
+        managed_path = backup_dir / "github-copilot-managed.json"
+        if managed_path.is_file():
+            managed_info = json.loads(managed_path.read_text(encoding="utf-8"))
+        elif self._last_managed is not None:
+            managed_info = dict(self._last_managed)
+        else:
+            managed_info = {"color": True, "scale_keys": []}
+        restore_color = bool(managed_info.get("color", True))
+        scale_keys = tuple(k for k in managed_info.get("scale_keys", ()) if k in _SCALE_STATE_KEYS)
+        restore_theme_keys = (*(_MANAGED_STATE_KEYS if restore_color else ()), *scale_keys)
+
         committed = False
         try:
             with contextlib.closing(sqlite3.connect(str(frozen_path), timeout=1.0, isolation_level=None)) as conn:
@@ -811,44 +952,72 @@ class GitHubCopilotAdapter:
                     if not ok_rows:
                         raise _WriteTargetRedirectedError(row_err)
                     current_theme = current_rows[THEME_SETTINGS_KEY]
-                    if not current_theme["present"] and _installed_theme_schema() != expected_version:
+                    if restore_color and not current_theme["present"] and _installed_theme_schema() != expected_version:
                         raise _WriteTargetRedirectedError("GitHub Copilot rollback aborted: theme schema cannot be confirmed")
 
-                    if not theme_snap.get("present"):
-                        conn.execute("DELETE FROM app_state WHERE key = ?", (THEME_SETTINGS_KEY,))
-                    else:
-                        if current_theme["present"]:
-                            restored_obj = copy.deepcopy(current_theme["parsed"])
-                            restored_state = restored_obj["state"]
-                            for key in _MANAGED_STATE_KEYS:
-                                snap_entry = theme_snap["managed_fields"][key]
-                                if snap_entry.get("present"):
-                                    restored_state[key] = copy.deepcopy(snap_entry["value"])
-                                else:
-                                    restored_state.pop(key, None)
-                            raw_theme = json.dumps(restored_obj, ensure_ascii=False, separators=(",", ":"))
-                            theme_updated_at = theme_snap.get("updated_at")
+                    if restore_color or (scale_keys and theme_snap.get("present")):
+                        if not theme_snap.get("present"):
+                            if restore_color:
+                                conn.execute("DELETE FROM app_state WHERE key = ?", (THEME_SETTINGS_KEY,))
                         else:
-                            raw_theme = str(theme_snap["raw_value"])
-                            theme_updated_at = theme_snap.get("updated_at")
+                            if current_theme["present"]:
+                                restored_obj = copy.deepcopy(current_theme["parsed"])
+                                restored_state = restored_obj["state"]
+                                for key in restore_theme_keys:
+                                    snap_entry = theme_snap["managed_fields"].get(key)
+                                    if snap_entry is None:
+                                        continue
+                                    if snap_entry.get("present"):
+                                        restored_state[key] = copy.deepcopy(snap_entry["value"])
+                                    else:
+                                        restored_state.pop(key, None)
+                                raw_theme = json.dumps(restored_obj, ensure_ascii=False, separators=(",", ":"))
+                                theme_updated_at = theme_snap.get("updated_at")
+                            else:
+                                raw_theme = str(theme_snap["raw_value"])
+                                theme_updated_at = theme_snap.get("updated_at")
+                            _upsert_app_state(
+                                conn,
+                                has_updated_at=has_updated_at,
+                                key=THEME_SETTINGS_KEY,
+                                raw_value=raw_theme,
+                                updated_at=theme_updated_at,
+                            )
+
+                    if scale_keys and app_state_snap and app_state_snap.get("present"):
+                        current_as = current_rows[THEME_APP_STATE_KEY]
+                        if current_as["present"]:
+                            restored_as = copy.deepcopy(current_as["parsed"])
+                            for key in scale_keys:
+                                snap_entry = (app_state_snap.get("managed_fields") or {}).get(key)
+                                if snap_entry is None:
+                                    continue
+                                if snap_entry.get("present"):
+                                    restored_as["state"][key] = copy.deepcopy(snap_entry["value"])
+                                else:
+                                    restored_as["state"].pop(key, None)
+                            raw_as = json.dumps(restored_as, ensure_ascii=False, separators=(",", ":"))
+                        else:
+                            raw_as = str(app_state_snap["raw_value"])
                         _upsert_app_state(
                             conn,
                             has_updated_at=has_updated_at,
-                            key=THEME_SETTINGS_KEY,
-                            raw_value=raw_theme,
-                            updated_at=theme_updated_at,
+                            key=THEME_APP_STATE_KEY,
+                            raw_value=raw_as,
+                            updated_at=app_state_snap.get("updated_at"),
                         )
 
-                    if not fp_snap.get("present"):
-                        conn.execute("DELETE FROM app_state WHERE key = ?", (FIRST_PAINT_KEY,))
-                    else:
-                        _upsert_app_state(
-                            conn,
-                            has_updated_at=has_updated_at,
-                            key=FIRST_PAINT_KEY,
-                            raw_value=str(fp_snap["raw_value"]),
-                            updated_at=fp_snap.get("updated_at"),
-                        )
+                    if restore_color:
+                        if not fp_snap.get("present"):
+                            conn.execute("DELETE FROM app_state WHERE key = ?", (FIRST_PAINT_KEY,))
+                        else:
+                            _upsert_app_state(
+                                conn,
+                                has_updated_at=has_updated_at,
+                                key=FIRST_PAINT_KEY,
+                                raw_value=str(fp_snap["raw_value"]),
+                                updated_at=fp_snap.get("updated_at"),
+                            )
 
                     blocked_commit, block_commit_reason = self._is_process_blocked()
                     if blocked_commit:
@@ -870,26 +1039,44 @@ class GitHubCopilotAdapter:
         ok_verify, _, _, verify_rows, _ = _read_and_validate_db(frozen_path, expected_version=expected_version)
         restored = False
         if ok_verify:
-            verified_theme = verify_rows[THEME_SETTINGS_KEY]
-            if not theme_snap.get("present"):
-                theme_ok = not verified_theme["present"]
-            else:
-                if verified_theme["present"]:
+            theme_ok = True
+            if restore_color or (scale_keys and theme_snap.get("present")):
+                verified_theme = verify_rows[THEME_SETTINGS_KEY]
+                if not theme_snap.get("present"):
+                    theme_ok = not verified_theme["present"]
+                elif verified_theme["present"]:
                     v_state = verified_theme["parsed"]["state"]
                     theme_ok = all(
                         (key in v_state and v_state[key] == theme_snap["managed_fields"][key]["value"] and type(v_state[key]) is type(theme_snap["managed_fields"][key]["value"]))
                         if theme_snap["managed_fields"][key].get("present")
                         else (key not in v_state)
-                        for key in _MANAGED_STATE_KEYS
+                        for key in restore_theme_keys
+                        if key in theme_snap["managed_fields"]
                     )
                 else:
                     theme_ok = False
-            verified_fp = verify_rows[FIRST_PAINT_KEY]
-            if not fp_snap.get("present"):
-                fp_ok = not verified_fp["present"]
-            else:
-                fp_ok = verified_fp["present"] and verified_fp["raw_value"] == fp_snap["raw_value"]
-            restored = theme_ok and fp_ok
+            as_ok = True
+            if scale_keys and app_state_snap and app_state_snap.get("present"):
+                verified_as = verify_rows[THEME_APP_STATE_KEY]
+                if verified_as["present"]:
+                    v_as = verified_as["parsed"]["state"]
+                    as_ok = all(
+                        (key in v_as and v_as[key] == app_state_snap["managed_fields"][key]["value"] and type(v_as[key]) is type(app_state_snap["managed_fields"][key]["value"]))
+                        if app_state_snap["managed_fields"][key].get("present")
+                        else (key not in v_as)
+                        for key in scale_keys
+                        if key in app_state_snap["managed_fields"]
+                    )
+                else:
+                    as_ok = False
+            fp_ok = True
+            if restore_color:
+                verified_fp = verify_rows[FIRST_PAINT_KEY]
+                if not fp_snap.get("present"):
+                    fp_ok = not verified_fp["present"]
+                else:
+                    fp_ok = verified_fp["present"] and verified_fp["raw_value"] == fp_snap["raw_value"]
+            restored = theme_ok and as_ok and fp_ok
 
         return AdapterResult(
             self.target,

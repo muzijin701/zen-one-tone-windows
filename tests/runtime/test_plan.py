@@ -293,13 +293,12 @@ def test_plan_rejects_missing_or_relative_chrome_target_instance(tmp_path):
         load_plan("plan-chrome-rel-inst-001", tmp_path)
 
 
-def test_chrome_plan_rejects_account_mode_without_fingerprint(tmp_path):
+def test_chrome_plan_accepts_local_only_instance_without_sync_binding(tmp_path):
     _, instance = _chrome_instance(tmp_path)
-    instance.update(sync_mode="account", sync_isolation_required=True)
     plan = create_plan("#C7EDCC", ["chrome"], target_instances={"chrome": instance})
     save_plan(plan, tmp_path)
-    with pytest.raises(PlanIntegrityError, match="sync binding"):
-        load_plan(plan.id, tmp_path)
+    loaded = load_plan(plan.id, tmp_path)
+    assert loaded.target_instances["chrome"]["preferences_path"] == instance["preferences_path"]
 
 
 def test_old_v12_plan_is_rejected_for_v13_appearance_policy(tmp_path):

@@ -185,7 +185,7 @@ def test_detect_conflicts_and_requires_frozen_instance(harness, tmp_path):
 
 @pytest.mark.parametrize("command", ["preview", "sync"])
 def test_deepseek_harness_is_included_by_default(command):
-    args = _build_parser().parse_args([command, "#22C55E"])
+    args = _build_parser().parse_args([command, "--seed-color", "#22C55E"])
     assert "deepseek-harness" in _target_names(args.targets)
 
 

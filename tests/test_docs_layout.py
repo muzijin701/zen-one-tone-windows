@@ -20,6 +20,10 @@ BILINGUAL_PAIRS = (
     ("docs/supported-apps.md", "docs/supported-apps.en.md"),
     ("docs/architecture.md", "docs/architecture.en.md"),
     ("docs/testing.md", "docs/testing.en.md"),
+    ("docs/theme-field-coverage-evidence.md", "docs/theme-field-coverage-evidence.en.md"),
+    ("docs/adr/README.md", "docs/adr/README.en.md"),
+    ("docs/adr/0028-decoupled-typography-and-non-admin-scaling.md", "docs/adr/0028-decoupled-typography-and-non-admin-scaling.en.md"),
+    ("docs/specs/2026-12-23-typography-and-display-scaling.md", "docs/specs/2026-12-23-typography-and-display-scaling.en.md"),
     ("docs/agents/domain.md", "docs/agents/domain.en.md"),
     ("docs/agents/issue-tracker.md", "docs/agents/issue-tracker.en.md"),
     ("docs/agents/triage-labels.md", "docs/agents/triage-labels.en.md"),
@@ -147,10 +151,10 @@ def test_target_docs_and_evidence_match_runtime_metadata():
     assert f"`{_INVENTORY_VERSION}`" in targets_doc
 
     skill_doc = (ROOT / "plugin/skills/zen-one-tone-windows/SKILL.md").read_text(encoding="utf-8")
+    assert "cursor" not in DEFAULT_TARGETS
     for target in DEFAULT_TARGETS:
         assert f"`{target}`" in skill_doc, f"SKILL.md missing default target {target}"
-    scope_section = skill_doc.split("## 已确认的主题字段开发范围", 1)[1]
-    assert "`deepseek-harness`" in scope_section
+        assert f"`{target}`" in targets_doc, f"targets.md missing default target {target}"
 
     expected_policy = APPEARANCE_POLICY["revision"]
     expected_copilot_version = f"v{GITHUB_COPILOT_CATALOG_VERSION}"

@@ -50,3 +50,5 @@
 [ADR 0026](0026-verify-antigravity-hub-background-cache.md) 记录 Antigravity Hub 启动背景缓存的回写行为与校验规则。
 
 [ADR 0027](0027-continuous-seed-color-palette.md) 记录全 sRGB 连续配色、目标验收边界及旧 Plan／快照的兼容性切断。
+
+[ADR 0028](0028-decoupled-typography-and-non-admin-scaling.md) 记录解耦的字体/字号与免管理员显示缩放架构、全新对称 CLI、全部 11 个目标的排版与缩放边界、移除 `cursor`，以及 Chrome 一律不改写云端同步开关的本地化策略（取代 ADR 0020/0025 的同步开关自动修改）。

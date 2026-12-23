@@ -18,7 +18,7 @@ Domain terminology lives in the root [glossary](../GLOSSARY.en.md), and release 
 
 ## Key references
 
-- **Supported targets and limits**: [Supported apps and limits](supported-apps.en.md) lists all 11 default targets, partial-support notes, and apps closed before writes.
+- **Supported targets and limits**: [Supported apps and limits](supported-apps.en.md) lists all 11 default targets across color, typography, non-admin scaling, and write-time managed shutdown; see the [typography and display scaling spec](specs/2026-12-23-typography-and-display-scaling.en.md) and [ADR 0028](adr/0028-decoupled-typography-and-non-admin-scaling.en.md).
 - **Distribution and architecture**: See [architecture](architecture.en.md) for package layout and runtime seams, and [ADR 0023](adr/0023-centralize-plugin-distribution.en.md) for public Marketplace ownership and migration.
 - **Field coverage and terminal readability**: [Field evidence](theme-field-coverage-evidence.en.md) records public field baselines, automated coverage, and unverified visual surfaces; terminal functional text requirements and measurements live in the [terminal spec](specs/2026-10-05-terminal-readability.en.md), [testing guide](testing.en.md), and [terminal readability evidence](terminal-readability-evidence.en.md).
 - **Desktop target docs**:
@@ -38,7 +38,7 @@ uv run --project plugin/skills/zen-one-tone-windows one-tone --help
 To debug the bundled launcher directly, run inside `plugin/skills/zen-one-tone-windows`:
 
 ~~~powershell
-python .\scripts\run_one_tone.py preview '#22C55E'
+python .\scripts\run_one_tone.py preview --seed-color '#22C55E'
 ~~~
 
 See [testing](testing.en.md) for the boundary between automated tests and real desktop acceptance. Save your work before running a live Apply.

@@ -2,7 +2,7 @@
 
 [English](GLOSSARY.en.md)
 
-One-Tone 从一个主色统一受支持的 Windows 主题，并通过事务验证和恢复。
+One-Tone 统一受支持 Windows 目标的配色、字体字号与免管理员缩放，并通过事务验证和恢复。
 
 [架构边界](docs/architecture.md) · [验证说明](docs/testing.md)
 
@@ -103,6 +103,18 @@ Windows Shell 中承载白色系统图标的活动强调区域。
 
 **Desktop wallpaper state**  
 Explorer 在各显示器上实际使用的壁纸路径及桌面底色。
+
+**Typography profile**
+用户在 **Plan** 中选定的字体族、字号、离散字体预设与免管理员缩放参数集合，与 **Seed Color** 彼此解耦，未指定的维度保持原样。
+
+**Non-admin display scaling**
+无需管理员权限即可调整并回滚的 Windows 用户级缩放设置，包括辅助功能文本大小与活动显示器 DPI 缩放档位。
+
+**Discrete font preset**
+目标应用只提供固定枚举字体而非任意字体名时的可选预设集合（如 Antigravity 的内置字体档位）。
+
+**Scale-mapped typography**
+目标应用只暴露缩放百分比而非像素字号时，按明确基准换算或由用户直接指定的缩放映射。
 
 ## 目标与分发
 

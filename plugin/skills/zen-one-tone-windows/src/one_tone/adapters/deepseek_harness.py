@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..dsh_theme import DSH_BUNDLE, DSH_BUNDLE_VERSION, DSH_INSTALL, DSH_MODE, DSH_VERSION, theme_tokens
+from ..dsh_theme import DSH_BUNDLE, DSH_BUNDLE_VERSION, DSH_INSTALL, DSH_MODE, DSH_SUPPORTED_VERSIONS, DSH_VERSION, theme_tokens
 from ..plan import Plan
 from ..storage import atomic_write_bytes
 from .base import AdapterResult, close_windows_process, field_capabilities, probe_windows_process, verify_unredirected_path
@@ -147,6 +147,11 @@ class DeepSeekHarnessAdapter:
         ):
             self._frozen = {"status": "skipped", "reason": "Invalid frozen DeepSeek Harness instance"}
         self._instance = {}
+        self._desktop_version: str = (
+            str(self._frozen["version"])
+            if self._frozen and self._frozen.get("status") == "ok" and isinstance(self._frozen.get("version"), str)
+            else DSH_VERSION
+        )
         self.home = Path(self._frozen["home"]) if self._frozen and self._frozen.get("status") == "ok" else home
         self.executable = (
             Path(self._frozen["executable"])
@@ -179,8 +184,10 @@ class DeepSeekHarnessAdapter:
                 raise ValueError(message)
         version_file = self.executable.parent / "resources" / "runtime" / "primary-runtime" / "runtime.json"
         runtime = json.loads(_read(version_file))
-        if runtime.get("desktopVersion") != DSH_VERSION or runtime.get("platform") != "win32":
-            raise ValueError(f"DeepSeek Harness Desktop requires the Windows {DSH_VERSION} baseline")
+        detected_version = runtime.get("desktopVersion")
+        if detected_version not in DSH_SUPPORTED_VERSIONS or runtime.get("platform") != "win32":
+            raise ValueError(f"DeepSeek Harness Desktop requires a supported Windows baseline ({', '.join(DSH_SUPPORTED_VERSIONS)})")
+        self._desktop_version = str(detected_version)
 
     def _node(self, args: list[str], *, stdin: bytes = b"", timeout: int = 15) -> bytes:
         env = {key: value for key, value in os.environ.items()
@@ -291,7 +298,7 @@ class DeepSeekHarnessAdapter:
                 self.home = self.home.absolute()
             state = self._inspect()
             self._instance = {"status": "ok", "home": str(self.home), "executable": str(self.executable),
-                              "version": DSH_VERSION, "install_bundle": not state["ready"],
+                              "version": self._desktop_version, "install_bundle": not state["ready"],
                               "bundle_sha256": _digest(_bundle_bytes())}
             if self._frozen is not None and self._instance != self._frozen:
                 raise ValueError("DeepSeek Harness instance or bundle state changed. Run Preview again")
@@ -300,7 +307,7 @@ class DeepSeekHarnessAdapter:
         message = "First Apply installs and enables the One-Tone theme bundle" if not state["ready"] else "One-Tone theme bundle is already installed"
         return AdapterResult(
             self.target, "ok", False, False, message + ". Writes use managed process shutdown",
-            version=DSH_VERSION,
+            version=self._desktop_version,
             metadata={"target_instance": self._instance, "set_system_mode": True, "managed_shutdown": True},
         )
 
@@ -344,11 +351,19 @@ class DeepSeekHarnessAdapter:
                 or instance.get("install_bundle") != (not state["ready"])
             ):
                 raise ValueError("Missing or mismatched frozen DeepSeek Harness instance")
-            palette = _json_bytes({"schema": 1, "tokens": theme_tokens(plan)})
+            desired_tokens = theme_tokens(plan)
+            if not plan.has_color and state["palette"] is not None:
+                existing_obj = json.loads(state["palette"])
+                merged_tokens = dict(existing_obj.get("tokens") or {})
+                merged_tokens.update(desired_tokens)
+                final_tokens = merged_tokens
+            else:
+                final_tokens = desired_tokens
+            palette = _json_bytes({"schema": 1, "tokens": final_tokens})
             patch = self._patch(state["profile"], state["home"], "apply")
             patched = patch["text"].encode()
             journal = {"palette": _digest(palette) if state["palette"] != palette else None,
-                       "mode": patch["current"]["preference"] != "system",
+                       "mode": plan.has_color and patch["current"]["preference"] != "system",
                        "install": not state["ready"]}
             shutdown = ""
             if any(journal.values()):
@@ -390,24 +405,36 @@ class DeepSeekHarnessAdapter:
         try:
             state = self._inspect()
             tokens = theme_tokens(plan)
-            if not state["ready"] or state["palette"] is None or json.loads(state["palette"]) != {"schema": 1, "tokens": tokens}:
+            if not state["ready"] or state["palette"] is None:
                 raise ValueError("DeepSeek Harness bundle or palette differs from the Plan")
-            if state["mode"]["current"]["preference"] != "system":
-                raise ValueError("DeepSeek Harness desktop preference differs from the Plan")
+            loaded_palette = json.loads(state["palette"])
+            if plan.has_color:
+                if loaded_palette != {"schema": 1, "tokens": tokens}:
+                    raise ValueError("DeepSeek Harness bundle or palette differs from the Plan")
+                if state["mode"]["current"]["preference"] != "system":
+                    raise ValueError("DeepSeek Harness desktop preference differs from the Plan")
+            else:
+                loaded_tokens = loaded_palette.get("tokens") if isinstance(loaded_palette, dict) else None
+                if not isinstance(loaded_tokens, dict) or any(loaded_tokens.get(k) != v for k, v in tokens.items()):
+                    raise ValueError("DeepSeek Harness typography tokens differ from the Plan")
         except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as error:
             return AdapterResult(self.target, "failed", False, False, str(error))
-        overridden = state["mode"]["overridden"]
+        overridden = plan.has_color and state["mode"]["overridden"]
+        verified_fields = (*tokens, DSH_INSTALL, *((DSH_MODE,) if plan.has_color else ()))
         capabilities = field_capabilities(
             self.target,
-            statuses={field: "verified" for field in (*tokens, DSH_MODE, DSH_INSTALL)},
+            statuses={field: "verified" for field in verified_fields},
         )
         if overridden:
             capabilities[DSH_MODE] = "unsupported"
+        generated = {**tokens, DSH_INSTALL: DSH_BUNDLE_VERSION}
+        if plan.has_color:
+            generated[DSH_MODE] = "system"
         return AdapterResult(
             self.target, "partial" if overridden else "ok", False, True,
             "Harness home overrides the desktop system preference" if overridden else "DeepSeek Harness configuration matches",
             metadata={"rendering_verification": "untested", "runtime_mount": "unverified", "field_capabilities": capabilities,
-                      "generated_values": {**tokens, DSH_MODE: "system", DSH_INSTALL: DSH_BUNDLE_VERSION}},
+                      "generated_values": generated},
         )
 
     def rollback(self, backup_dir: Path, metadata: Mapping[str, Any] | None = None) -> AdapterResult:

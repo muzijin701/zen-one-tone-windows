@@ -50,3 +50,5 @@ The accepted decisions about field coverage, the canonical Plan Palette set, use
 [ADR 0026](0026-verify-antigravity-hub-background-cache.en.md) records Antigravity Hub startup background cache write-back behavior and verification rules.
 
 [ADR 0027](0027-continuous-seed-color-palette.en.md) records continuous full-sRGB palette rules, per-target acceptance boundaries, and compatibility cutover from legacy Plans and Snapshots.
+
+[ADR 0028](0028-decoupled-typography-and-non-admin-scaling.en.md) records decoupled typography and non-admin display scaling, the symmetric named CLI, all-11-target typography/scaling boundaries, removal of `cursor`, and the local-only Chrome sync policy (superseding automatic sync-toggle mutation in ADR 0020/0025).
