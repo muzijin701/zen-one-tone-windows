@@ -37,6 +37,9 @@ if TYPE_CHECKING:
     from ..plan import Plan
 
 GITHUB_COPILOT_SCHEMA_V1 = "github-copilot-user-settings-v1"
+_LEGACY_SCHEMAS: tuple[str, ...] = ("github-copilot-app-state-v7", "github-copilot-app-state-v6")
+_LEGACY_THEME_SETTINGS_KEY = "theme-settings-v2"
+_LEGACY_MANAGED_STATE_KEYS: tuple[str, ...] = ("themeName", "mode", "terminalMode")
 USER_SETTINGS_KIND = "settings"
 THEME_APP_STATE_KEY = "theme-app-state-v1"
 FIRST_PAINT_KEY = "native-first-paint-theme-v1"
@@ -240,6 +243,83 @@ def _read_and_validate_db(path: Path) -> tuple[bool, Path | None, bool, dict[str
     if not ok_rows:
         return False, resolved, has_updated_at, {}, {}, row_err
     return True, resolved, has_updated_at, user_rows, app_rows, "ok"
+
+
+def _read_legacy_app_state_snapshot(
+    conn: sqlite3.Connection, *, expected_version: int
+) -> tuple[bool, bool, dict[str, dict[str, Any]], str]:
+    """Validate app_state table and read legacy v6/v7 theme-settings-v2 + first-paint rows."""
+    tables = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='app_state'").fetchall()
+    }
+    if "app_state" not in tables:
+        return False, False, {}, "GitHub Copilot data.db is missing app_state table"
+    as_cols = [row[1] for row in conn.execute('PRAGMA table_info("app_state")').fetchall()]
+    if "key" not in as_cols or "value" not in as_cols:
+        return False, False, {}, "GitHub Copilot app_state table has unexpected columns"
+    has_updated_at = "updated_at" in as_cols
+    select_cols = "key, value, updated_at" if has_updated_at else "key, value, NULL"
+    rows: dict[str, dict[str, Any]] = {}
+    for key in (_LEGACY_THEME_SETTINGS_KEY, FIRST_PAINT_KEY):
+        row = conn.execute(f"SELECT {select_cols} FROM app_state WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            rows[key] = {"present": False, "raw_value": None, "updated_at": None, "parsed": None}
+            continue
+        raw_value = row[1]
+        if not isinstance(raw_value, str):
+            return False, has_updated_at, {}, f"GitHub Copilot app_state['{key}'] value must be JSON text"
+        try:
+            parsed = json.loads(raw_value)
+        except json.JSONDecodeError as error:
+            return False, has_updated_at, {}, f"GitHub Copilot app_state['{key}'] has invalid JSON: {error}"
+        if not isinstance(parsed, dict):
+            return False, has_updated_at, {}, f"GitHub Copilot app_state['{key}'] must be a JSON object"
+        if key == _LEGACY_THEME_SETTINGS_KEY:
+            version = parsed.get("version")
+            if not _is_strict_int(version) or version != expected_version:
+                return False, has_updated_at, {}, (
+                    f"Unsupported GitHub Copilot {_LEGACY_THEME_SETTINGS_KEY} version: {version!r} (expected {expected_version})"
+                )
+            if not isinstance(parsed.get("state"), dict):
+                return False, has_updated_at, {}, f"GitHub Copilot {_LEGACY_THEME_SETTINGS_KEY}.state must be a JSON object"
+        rows[key] = {
+            "present": True,
+            "raw_value": raw_value,
+            "updated_at": row[2] if isinstance(row[2], str) else None,
+            "parsed": parsed,
+        }
+    return True, has_updated_at, rows, "ok"
+
+
+def _read_and_validate_legacy_db(
+    path: Path, *, expected_version: int
+) -> tuple[bool, Path | None, bool, dict[str, dict[str, Any]], str]:
+    ok_path, resolved, path_err = verify_unredirected_path(path, "GitHub Copilot data.db", require_file=True)
+    if not ok_path or resolved is None:
+        return False, None, False, {}, path_err
+    try:
+        with contextlib.closing(sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True)) as conn:
+            ok_rows, has_updated_at, rows, row_err = _read_legacy_app_state_snapshot(conn, expected_version=expected_version)
+    except (sqlite3.Error, OSError, ValueError) as error:
+        return False, resolved, False, {}, f"GitHub Copilot data.db unreadable: {error}"
+    if not ok_rows:
+        return False, resolved, has_updated_at, {}, row_err
+    return True, resolved, has_updated_at, rows, "ok"
+
+
+def _legacy_state_digest(rows: Mapping[str, Mapping[str, Any]]) -> str:
+    canonical = {
+        key: {
+            "present": bool(rows[key]["present"]),
+            "raw_value": rows[key]["raw_value"],
+            "updated_at": rows[key]["updated_at"],
+        }
+        for key in (_LEGACY_THEME_SETTINGS_KEY, FIRST_PAINT_KEY)
+        if key in rows
+    }
+    encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _state_digest(user_rows: Mapping[str, Mapping[str, Any]], app_rows: Mapping[str, Mapping[str, Any]]) -> str:
@@ -871,14 +951,37 @@ class GitHubCopilotAdapter:
             state = json.loads(state_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             return None, None, f"GitHub Copilot backup state unreadable: {error}"
-        if (
-            not isinstance(state, dict)
-            or state.get("schema") != GITHUB_COPILOT_SCHEMA_V1
-            or state.get("schema_version") != THEME_SETTINGS_VERSION
-            or not isinstance(state.get("user_settings"), dict)
-            or not isinstance(state.get("theme_app_state"), dict)
-            or not isinstance(state.get("first_paint"), dict)
-        ):
+        if not isinstance(state, dict):
+            return None, None, "GitHub Copilot backup state is invalid"
+        schema = state.get("schema")
+        if schema == GITHUB_COPILOT_SCHEMA_V1:
+            if (
+                state.get("schema_version") != THEME_SETTINGS_VERSION
+                or not isinstance(state.get("user_settings"), dict)
+                or not isinstance(state.get("theme_app_state"), dict)
+                or not isinstance(state.get("first_paint"), dict)
+            ):
+                return None, None, "GitHub Copilot backup state is invalid"
+        elif schema in _LEGACY_SCHEMAS:
+            expected_legacy_version = 6 if schema == "github-copilot-app-state-v6" else 7
+            if state.get("schema_version", 6 if schema == "github-copilot-app-state-v6" else None) != expected_legacy_version:
+                return None, None, "GitHub Copilot rollback snapshot theme schema version is unsupported"
+            theme_snap = state.get("theme_settings")
+            fp_snap = state.get("first_paint")
+            if not isinstance(theme_snap, dict) or not isinstance(fp_snap, dict):
+                return None, None, "GitHub Copilot backup state is invalid"
+            if not isinstance(theme_snap.get("managed_fields"), dict):
+                return None, None, "GitHub Copilot backup state is missing managed_fields"
+            for key in _LEGACY_MANAGED_STATE_KEYS:
+                entry = theme_snap["managed_fields"].get(key)
+                if not isinstance(entry, dict) or (entry.get("present") and "value" not in entry):
+                    return None, None, f"GitHub Copilot backup state is invalid for {key}"
+            if theme_snap.get("present") and not isinstance(theme_snap.get("raw_value"), str):
+                return None, None, "GitHub Copilot backup state is missing raw_value for theme_settings"
+            if fp_snap.get("present") and not isinstance(fp_snap.get("raw_value"), str):
+                return None, None, "GitHub Copilot backup state is missing raw_value for first_paint"
+            state["schema_version"] = expected_legacy_version
+        else:
             return None, None, "GitHub Copilot backup state is invalid"
         raw_snap = state.get("data_db_path")
         if not isinstance(raw_snap, str) or not raw_snap or not Path(raw_snap).is_absolute():
@@ -899,10 +1002,142 @@ class GitHubCopilotAdapter:
                 return None, None, f"GitHub Copilot rollback aborted: transaction metadata path {meta_path} does not match snapshot path {frozen_path}"
         return state, frozen_path, ""
 
+    def _rollback_legacy(self, state: Mapping[str, Any], frozen_path: Path) -> AdapterResult:
+        expected_version = int(state["schema_version"])
+        theme_snap = state["theme_settings"]
+        fp_snap = state["first_paint"]
+
+        ok_load, _, _, cur_rows, load_err = _read_and_validate_legacy_db(frozen_path, expected_version=expected_version)
+        if not ok_load:
+            return self._fail(f"GitHub Copilot rollback aborted (data.db invalid): {load_err}")
+
+        blocked, block_reason, was_closed = self._ensure_process_stopped()
+        if blocked:
+            return self._fail(block_reason)
+        if was_closed:
+            ok_load, _, _, cur_rows, load_err = _read_and_validate_legacy_db(frozen_path, expected_version=expected_version)
+            if not ok_load:
+                return self._fail(f"GitHub Copilot rollback aborted (data.db invalid after shutdown): {load_err}")
+
+        committed = False
+        try:
+            ok_path, resolved, path_err = verify_unredirected_path(frozen_path, "GitHub Copilot data.db", require_file=True)
+            if not ok_path or resolved is None:
+                raise _WriteTargetRedirectedError(path_err)
+            blocked_now, block_msg = self._is_process_blocked()
+            if blocked_now:
+                raise _LiveProcessBlockedError(block_msg)
+
+            with contextlib.closing(sqlite3.connect(str(resolved), isolation_level=None)) as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    ok_cur, has_updated_at, cur_rows_tx, cur_err = _read_legacy_app_state_snapshot(
+                        conn, expected_version=expected_version
+                    )
+                    if not ok_cur:
+                        raise _WriteTargetRedirectedError(f"GitHub Copilot data.db invalid before rollback commit: {cur_err}")
+                    if _legacy_state_digest(cur_rows_tx) != _legacy_state_digest(cur_rows):
+                        raise _WriteTargetRedirectedError(f"GitHub Copilot state changed concurrently before rollback commit: {frozen_path}")
+                    blocked_commit, commit_block_msg = self._is_process_blocked()
+                    if blocked_commit:
+                        raise _LiveProcessBlockedError(commit_block_msg)
+                    ok_final, _, final_path_err = verify_unredirected_path(frozen_path, "GitHub Copilot data.db", require_file=True)
+                    if not ok_final:
+                        raise _WriteTargetRedirectedError(final_path_err)
+
+                    current_theme = cur_rows_tx[_LEGACY_THEME_SETTINGS_KEY]
+                    if not theme_snap.get("present"):
+                        conn.execute("DELETE FROM app_state WHERE key = ?", (_LEGACY_THEME_SETTINGS_KEY,))
+                    else:
+                        if current_theme["present"]:
+                            restored_obj = copy.deepcopy(current_theme["parsed"])
+                            restored_state = restored_obj["state"]
+                            for key in _LEGACY_MANAGED_STATE_KEYS:
+                                snap_entry = theme_snap["managed_fields"][key]
+                                if snap_entry.get("present"):
+                                    restored_state[key] = copy.deepcopy(snap_entry["value"])
+                                else:
+                                    restored_state.pop(key, None)
+                            raw_theme = json.dumps(restored_obj, ensure_ascii=False, separators=(",", ":"))
+                        else:
+                            raw_theme = str(theme_snap["raw_value"])
+                        _upsert_app_state(
+                            conn,
+                            has_updated_at=has_updated_at,
+                            key=_LEGACY_THEME_SETTINGS_KEY,
+                            raw_value=raw_theme,
+                            updated_at=theme_snap.get("updated_at"),
+                        )
+
+                    if not fp_snap.get("present"):
+                        conn.execute("DELETE FROM app_state WHERE key = ?", (FIRST_PAINT_KEY,))
+                    else:
+                        _upsert_app_state(
+                            conn,
+                            has_updated_at=has_updated_at,
+                            key=FIRST_PAINT_KEY,
+                            raw_value=str(fp_snap["raw_value"]),
+                            updated_at=fp_snap.get("updated_at"),
+                        )
+
+                    conn.execute("COMMIT")
+                    committed = True
+                except BaseException:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                    raise
+        except (_LiveProcessBlockedError, _WriteTargetRedirectedError) as error:
+            return self._fail(str(error))
+        except (sqlite3.Error, OSError, ValueError) as error:
+            return self._fail(
+                f"GitHub Copilot rollback failed after commit: {error}" if committed else f"GitHub Copilot rollback failed: {error}",
+                changed=committed,
+            )
+
+        ok_verify, _, _, verify_rows, _ = _read_and_validate_legacy_db(frozen_path, expected_version=expected_version)
+        restored = False
+        if ok_verify:
+            verified_theme = verify_rows[_LEGACY_THEME_SETTINGS_KEY]
+            if not theme_snap.get("present"):
+                theme_ok = not verified_theme["present"]
+            elif verified_theme["present"]:
+                v_state = verified_theme["parsed"]["state"]
+                theme_ok = all(
+                    (
+                        key in v_state
+                        and v_state[key] == theme_snap["managed_fields"][key]["value"]
+                        and type(v_state[key]) is type(theme_snap["managed_fields"][key]["value"])
+                    )
+                    if theme_snap["managed_fields"][key].get("present")
+                    else (key not in v_state)
+                    for key in _LEGACY_MANAGED_STATE_KEYS
+                )
+            else:
+                theme_ok = False
+            verified_fp = verify_rows[FIRST_PAINT_KEY]
+            if not fp_snap.get("present"):
+                fp_ok = not verified_fp["present"]
+            else:
+                fp_ok = verified_fp["present"] and verified_fp["raw_value"] == fp_snap["raw_value"]
+            restored = theme_ok and fp_ok
+
+        return AdapterResult(
+            self.target,
+            "ok" if restored else "failed",
+            True,
+            restored,
+            "GitHub Copilot legacy app_state restored (field-level)"
+            if restored
+            else "GitHub Copilot legacy field-level restore verification failed",
+            version=str(state["schema"]),
+        )
+
     def rollback(self, backup_dir: Path, metadata: Mapping[str, Any] | None = None) -> AdapterResult:
         state, frozen_path, state_err = self._load_rollback_state(backup_dir, metadata)
         if state is None or frozen_path is None:
             return self._fail(state_err)
+        if state.get("schema") in _LEGACY_SCHEMAS:
+            return self._rollback_legacy(state, frozen_path)
 
         ok_load, _, _, cur_user, cur_app, load_err = _read_and_validate_db(frozen_path)
         if not ok_load:

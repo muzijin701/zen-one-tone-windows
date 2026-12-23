@@ -214,6 +214,62 @@ def test_windows_text_scale_and_display_scaling_apply_verify_rollback_and_fail_c
     assert [d["current_scale"] for d in desktop.get_display_scales()] == [125, 150]
 
 
+def test_windows_display_scale_rejects_monitor_without_snapshot_and_fails_missing_rollback_scale(tmp_path):
+    class HotplugDesktop(InMemoryDesktopBackend):
+        def __init__(self) -> None:
+            super().__init__(
+                wallpaper="C:\\wallpapers\\orig.png",
+                displays=[
+                    {"id": "d-0", "name": "BuiltIn", "current_scale": 100, "recommended_scale": 100, "allowed_scales": [100, 125, 150]},
+                ],
+            )
+            self._calls = 0
+
+        def get_display_scales(self) -> list[dict[str, object]]:
+            self._calls += 1
+            # Calls 1 (target_instance) and 2 (snapshot) see only d-0; call 3 (apply) sees hotplugged d-1.
+            if self._calls >= 3 and len(self.displays) == 1:
+                self.displays.append(
+                    {"id": "d-1", "name": "External", "current_scale": 100, "recommended_scale": 100, "allowed_scales": [100, 125, 150]}
+                )
+            return super().get_display_scales()
+
+    registry = InMemoryRegistryBackend({"CurrentBuild": "26200", "AppsUseLightTheme": 1, "SystemUsesLightTheme": 0})
+    desktop = HotplugDesktop()
+    adapter = WindowsAdapter(WindowsConfig(tmp_path / "wallpapers"), registry, desktop)
+    plan = create_plan(
+        None,
+        ["windows"],
+        typography={"display_scales": {"*": 125}},
+        target_instances={"windows": adapter.target_instance()},
+    )
+    store = TransactionStore(tmp_path / "transactions")
+    record = apply_plan(plan, {"windows": adapter}, store, confirm=True)
+    assert record.status == TransactionStatus.FAILED
+    apply_op = [op for op in record.results["windows"] if op["operation"] == "apply"][0]
+    assert apply_op["metadata"]["aborted_before_write"] is True
+    assert all(d["current_scale"] == 100 for d in desktop.displays)
+
+    # Rollback must also fail verification if a managed display lacks a saved scale in windows.json
+    manual_backup = tmp_path / "missing-scale-backup"
+    manual_backup.mkdir()
+    desktop.set_display_scale("d-0", 125)
+    desktop.set_display_scale("d-1", 125)
+    (manual_backup / "windows.json").write_text(
+        json.dumps({"registry": {}, "wallpaper": "", "display_scales": {"d-0": 100}}),
+        encoding="utf-8",
+    )
+    (manual_backup / "windows-managed.json").write_text(
+        json.dumps({"color": False, "text_scale": False, "display_scales": ["d-0", "d-1"]}),
+        encoding="utf-8",
+    )
+    rb = adapter.rollback(manual_backup)
+    assert rb.status == "failed"
+    assert rb.verified is False
+    assert desktop.displays[0]["current_scale"] == 100
+    assert desktop.displays[1]["current_scale"] == 125
+
+
 # ---------------------------------------------------------------------------
 # 3. Chrome typography (Zyyy + Hans) + local-only sync policy + account_values
 # ---------------------------------------------------------------------------

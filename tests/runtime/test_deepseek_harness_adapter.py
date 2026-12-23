@@ -248,3 +248,49 @@ def test_dsh_palette_contrast(seed):
         button_text = tokens["--dsw-alias-label-primary-foreground"][mode]
         for field in ("alias-brand-primary", "alias-button-primary-hover"):
             assert contrast_ratio(button_text, tokens[f"--dsw-{field}"][mode]) >= 4.5
+
+
+def test_color_only_apply_preserves_existing_typography_tokens_and_verifies(harness, tmp_path):
+    factory, patch, _, _, _ = harness
+    target = "deepseek-harness"
+    store = TransactionStore(tmp_path / "transactions")
+
+    # 1. Apply a typography-only Plan first
+    typo_adapter = factory()
+    assert typo_adapter.detect().status == "ok"
+    typo_instance = typo_adapter.target_instance()
+    typo_plan = create_plan(
+        None,
+        [target],
+        typography={"mono_font": "Cascadia Mono", "ui_font_size": 16},
+        target_instances={target: typo_instance},
+    )
+    first = apply_plan(typo_plan, {target: factory(typo_instance)}, store, confirm=True)
+    assert first.status == TransactionStatus.APPLIED
+
+    # 2. Apply a color-only Plan afterwards: existing typography tokens must be preserved
+    color_plan, color_instance = _preview(factory, tmp_path, "#008000")
+    color_adapter = factory(color_instance)
+    second = apply_plan(color_plan, {target: color_adapter}, store, confirm=True)
+    assert second.status == TransactionStatus.APPLIED
+
+    palette_path = patch.parent / "one-tone-theme.json"
+    original_bytes = palette_path.read_bytes()
+    written = json.loads(original_bytes.decode("utf-8"))
+    assert written["tokens"]["--ds-font-family-code"] == {"light": "Cascadia Mono", "dark": "Cascadia Mono"}
+    assert written["tokens"]["--dsh-content-font-size"] == {"light": "16px", "dark": "16px"}
+    assert "--dsw-alias-bg-base" in written["tokens"]
+    assert color_adapter.verify(color_plan).verified is True
+
+    # Tampering with an unexpected non-typography token still fails verify
+    tampered = json.loads(original_bytes.decode("utf-8"))
+    tampered["tokens"]["--dsw-unexpected-token"] = {"light": "#000000", "dark": "#FFFFFF"}
+    palette_path.write_text(json.dumps(tampered), encoding="utf-8")
+    assert color_adapter.verify(color_plan).verified is False
+
+    # Restore exact post-apply bytes and roll back color-only transaction -> original typography-only palette restored
+    palette_path.write_bytes(original_bytes)
+    assert store.rollback(second.id, {target: factory(color_instance)}).status == TransactionStatus.ROLLED_BACK
+    restored = json.loads(palette_path.read_text(encoding="utf-8"))
+    assert restored["tokens"]["--ds-font-family-code"] == {"light": "Cascadia Mono", "dark": "Cascadia Mono"}
+    assert "--dsw-alias-bg-base" not in restored["tokens"]

@@ -1101,6 +1101,53 @@ class WindowsAdapter:
                 resolved_display_targets, disp_err = _resolve_display_scale_targets(requested_displays, displays)
                 if disp_err is not None:
                     return AdapterResult(self.target, "failed", False, False, disp_err, metadata={"aborted_before_write": True})
+                if backup_dir is None:
+                    return AdapterResult(
+                        self.target,
+                        "failed",
+                        False,
+                        False,
+                        "Windows display scale writes require a Snapshot",
+                        metadata={"aborted_before_write": True},
+                    )
+                snap_path = backup_dir / "windows.json"
+                try:
+                    snap_state = json.loads(snap_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as error:
+                    return AdapterResult(
+                        self.target,
+                        "failed",
+                        False,
+                        False,
+                        f"Windows snapshot unreadable before display scale write: {error}",
+                        metadata={"aborted_before_write": True},
+                    )
+                saved_scales = snap_state.get("display_scales") if isinstance(snap_state, dict) else None
+                if not isinstance(saved_scales, dict):
+                    return AdapterResult(
+                        self.target,
+                        "failed",
+                        False,
+                        False,
+                        "Windows snapshot is missing display_scales before write",
+                        metadata={"aborted_before_write": True},
+                    )
+                missing_displays = [
+                    disp_id
+                    for disp_id in resolved_display_targets
+                    if disp_id not in saved_scales
+                    or not isinstance(saved_scales[disp_id], int)
+                    or isinstance(saved_scales[disp_id], bool)
+                ]
+                if missing_displays:
+                    return AdapterResult(
+                        self.target,
+                        "failed",
+                        False,
+                        False,
+                        f"Windows display scale snapshot is missing original scale for: {', '.join(sorted(missing_displays))}",
+                        metadata={"aborted_before_write": True},
+                    )
 
             managed = {
                 "color": want_color,
@@ -1294,19 +1341,23 @@ class WindowsAdapter:
                 restored = restored and (self.registry.get_value("TextScaleFactor") == saved_scale)
 
             if restore_display_ids:
-                saved_scales = state.get("display_scales") or {}
+                saved_scales = state.get("display_scales")
                 set_scale = getattr(self.desktop, "set_display_scale", None)
                 get_displays = getattr(self.desktop, "get_display_scales", None)
-                if not callable(set_scale) or not callable(get_displays):
+                if not isinstance(saved_scales, dict) or not callable(set_scale) or not callable(get_displays):
                     restored = False
                 else:
                     for disp_id in restore_display_ids:
-                        if disp_id in saved_scales:
-                            if not set_scale(disp_id, int(saved_scales[disp_id])):
-                                restored = False
+                        saved = saved_scales.get(disp_id)
+                        if not isinstance(saved, int) or isinstance(saved, bool):
+                            restored = False
+                            continue
+                        if not set_scale(disp_id, saved):
+                            restored = False
                     live = {str(d["id"]): int(d["current_scale"]) for d in get_displays()}
                     for disp_id in restore_display_ids:
-                        if disp_id in saved_scales and live.get(disp_id) != int(saved_scales[disp_id]):
+                        saved = saved_scales.get(disp_id)
+                        if not isinstance(saved, int) or isinstance(saved, bool) or live.get(disp_id) != saved:
                             restored = False
 
             if restore_color or restore_text_scale:

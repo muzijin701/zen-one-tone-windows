@@ -13,7 +13,18 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..dsh_theme import DSH_BUNDLE, DSH_BUNDLE_VERSION, DSH_INSTALL, DSH_MODE, DSH_SUPPORTED_VERSIONS, DSH_VERSION, theme_tokens
+from ..dsh_theme import (
+    DSH_BUNDLE,
+    DSH_BUNDLE_VERSION,
+    DSH_COLORS,
+    DSH_INSTALL,
+    DSH_MODE,
+    DSH_SOLID,
+    DSH_SUPPORTED_VERSIONS,
+    DSH_TYPOGRAPHY_TOKENS,
+    DSH_VERSION,
+    theme_tokens,
+)
 from ..plan import Plan
 from ..storage import atomic_write_bytes
 from .base import AdapterResult, close_windows_process, field_capabilities, probe_windows_process, verify_unredirected_path
@@ -355,9 +366,18 @@ class DeepSeekHarnessAdapter:
             ):
                 raise ValueError("Missing or mismatched frozen DeepSeek Harness instance")
             desired_tokens = theme_tokens(plan)
-            if not plan.has_color and state["palette"] is not None:
+            if state["palette"] is not None:
                 existing_obj = json.loads(state["palette"])
-                merged_tokens = dict(existing_obj.get("tokens") or {})
+                if (
+                    not isinstance(existing_obj, dict)
+                    or existing_obj.get("schema") != 1
+                    or not isinstance(existing_obj.get("tokens"), dict)
+                ):
+                    raise ValueError("Existing DeepSeek Harness palette JSON is invalid")
+                merged_tokens = dict(existing_obj["tokens"])
+                if plan.has_color:
+                    for key in (*DSH_COLORS, DSH_SOLID):
+                        merged_tokens.pop(key, None)
                 merged_tokens.update(desired_tokens)
                 final_tokens = merged_tokens
             else:
@@ -411,15 +431,22 @@ class DeepSeekHarnessAdapter:
             if not state["ready"] or state["palette"] is None:
                 raise ValueError("DeepSeek Harness bundle or palette differs from the Plan")
             loaded_palette = json.loads(state["palette"])
+            loaded_tokens = loaded_palette.get("tokens") if isinstance(loaded_palette, dict) else None
+            if (
+                not isinstance(loaded_palette, dict)
+                or set(loaded_palette) != {"schema", "tokens"}
+                or loaded_palette.get("schema") != 1
+                or not isinstance(loaded_tokens, dict)
+            ):
+                raise ValueError("DeepSeek Harness bundle or palette differs from the Plan")
+            if any(loaded_tokens.get(k) != v for k, v in tokens.items()):
+                raise ValueError("DeepSeek Harness bundle or palette differs from the Plan")
             if plan.has_color:
-                if loaded_palette != {"schema": 1, "tokens": tokens}:
+                unexpected = set(loaded_tokens) - set(tokens) - set(DSH_TYPOGRAPHY_TOKENS)
+                if unexpected:
                     raise ValueError("DeepSeek Harness bundle or palette differs from the Plan")
                 if state["mode"]["current"]["preference"] != "system":
                     raise ValueError("DeepSeek Harness desktop preference differs from the Plan")
-            else:
-                loaded_tokens = loaded_palette.get("tokens") if isinstance(loaded_palette, dict) else None
-                if not isinstance(loaded_tokens, dict) or any(loaded_tokens.get(k) != v for k, v in tokens.items()):
-                    raise ValueError("DeepSeek Harness typography tokens differ from the Plan")
         except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as error:
             return AdapterResult(self.target, "failed", False, False, str(error))
         overridden = plan.has_color and state["mode"]["overridden"]

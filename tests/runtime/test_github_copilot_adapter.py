@@ -533,3 +533,106 @@ def test_copilot_rollback_blocks_migrated_app_state_schema_before_process_shutdo
     monkeypatch.setattr(adapter, "_ensure_process_stopped", lambda: pytest.fail("Rollback should stop before closing the app"))
     assert adapter.rollback(tmp_path / "backup").status == "failed"
     assert _read_db_rows(db_path)[1] == migrated
+
+
+def test_github_copilot_legacy_v7_snapshot_rolls_back_cleanly(tmp_path):
+    # Legacy v1.6.0 database has ONLY app_state (no user_settings table)
+    db_path = tmp_path / "legacy-data.db"
+    original_theme_obj = {
+        "version": 7,
+        "state": {
+            "themeName": "Default Dark+",
+            "mode": "dark",
+            "terminalMode": "dark",
+            "reducedMotion": False,
+        },
+    }
+    applied_theme_obj = {
+        "version": 7,
+        "state": {
+            "themeName": "Gruvbox Material",
+            "mode": "system",
+            "terminalMode": "system",
+            "reducedMotion": True,  # user edited post-apply; must be preserved
+        },
+    }
+    original_fp_raw = json.dumps({"mode": "dark", "tone": "dark", "color": [30, 30, 30, 255]})
+    applied_fp_raw = json.dumps({"mode": "system", "tone": "dark", "color": [40, 40, 40, 255]})
+
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute("CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT)")
+        conn.execute(
+            "INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
+            ("theme-settings-v2", json.dumps(applied_theme_obj), "2026-12-05T00:00:00Z"),
+        )
+        conn.execute(
+            "INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
+            (FIRST_PAINT_KEY, applied_fp_raw, "2026-12-05T00:00:00Z"),
+        )
+        conn.commit()
+
+    backup_dir = tmp_path / "legacy-backup"
+    backup_dir.mkdir()
+    legacy_snapshot = {
+        "schema": "github-copilot-app-state-v7",
+        "schema_version": 7,
+        "data_db_path": str(db_path.resolve()),
+        "theme_settings": {
+            "present": True,
+            "raw_value": json.dumps(original_theme_obj),
+            "updated_at": "2026-12-01T00:00:00Z",
+            "managed_fields": {
+                "themeName": {"present": True, "value": "Default Dark+"},
+                "mode": {"present": True, "value": "dark"},
+                "terminalMode": {"present": True, "value": "dark"},
+            },
+        },
+        "first_paint": {
+            "present": True,
+            "raw_value": original_fp_raw,
+            "updated_at": "2026-12-01T00:00:00Z",
+        },
+    }
+    (backup_dir / "github-copilot-state.json").write_text(json.dumps(legacy_snapshot), encoding="utf-8")
+
+    adapter = GitHubCopilotAdapter(data_db_path=db_path.resolve(), process_probe=lambda: ("stopped", "test"))
+    result = adapter.rollback(backup_dir)
+    assert result.status == "ok"
+    assert result.verified is True
+
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        restored_theme = json.loads(
+            conn.execute("SELECT value FROM app_state WHERE key = 'theme-settings-v2'").fetchone()[0]
+        )
+        restored_fp = conn.execute("SELECT value FROM app_state WHERE key = ?", (FIRST_PAINT_KEY,)).fetchone()[0]
+    assert restored_theme["state"]["themeName"] == "Default Dark+"
+    assert restored_theme["state"]["mode"] == "dark"
+    assert restored_theme["state"]["terminalMode"] == "dark"
+    assert restored_theme["state"]["reducedMotion"] is True  # post-apply edit preserved
+    assert restored_fp == original_fp_raw
+
+    # Also verify legacy snapshot where theme-settings-v2 and first_paint were originally absent
+    absent_backup = tmp_path / "legacy-absent-backup"
+    absent_backup.mkdir()
+    absent_snapshot = {
+        "schema": "github-copilot-app-state-v7",
+        "schema_version": 7,
+        "data_db_path": str(db_path.resolve()),
+        "theme_settings": {
+            "present": False,
+            "raw_value": None,
+            "updated_at": None,
+            "managed_fields": {
+                "themeName": {"present": False},
+                "mode": {"present": False},
+                "terminalMode": {"present": False},
+            },
+        },
+        "first_paint": {"present": False, "raw_value": None, "updated_at": None},
+    }
+    (absent_backup / "github-copilot-state.json").write_text(json.dumps(absent_snapshot), encoding="utf-8")
+    absent_res = adapter.rollback(absent_backup)
+    assert absent_res.status == "ok"
+    assert absent_res.verified is True
+    with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        assert conn.execute("SELECT key FROM app_state").fetchall() == []
