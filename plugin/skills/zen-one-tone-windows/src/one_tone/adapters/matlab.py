@@ -17,7 +17,16 @@ from ..palette import _oklch_color, _oklch_components, contrast_ratio, parse_hex
 from ..plan import Plan
 from ..storage import atomic_write_text
 from ..typography import px_to_pt_int
-from .base import AdapterResult, close_windows_process, create_kernel32, field_capabilities, probe_windows_process, verify_unredirected_path
+from .base import (
+    AdapterResult,
+    close_windows_process,
+    create_kernel32,
+    plan_capabilities,
+    probe_windows_process,
+    read_managed_scope,
+    verify_unredirected_path,
+    write_managed_scope,
+)
 
 try:
     import winreg
@@ -982,6 +991,7 @@ def _restore_json_map_item(
 
 
 class MatlabAdapter:
+    uses_managed_scope = True
     target = "matlab"
 
     def __init__(
@@ -1180,10 +1190,7 @@ class MatlabAdapter:
         *,
         target_instance: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        statuses = {
-            name: status if capability == "supported" else capability
-            for name, capability in field_capabilities(self.target).items()
-        }
+        statuses = plan_capabilities(self.target, plan, status)
         values = _generated_values(plan) if plan else {}
         return {
             "field_capabilities": statuses,
@@ -1487,7 +1494,7 @@ class MatlabAdapter:
             managed_groups = {group: sorted(keys.keys()) for group, keys in group_updates.items()}
             self._last_managed_groups = managed_groups
             if backup_dir is not None:
-                atomic_write_text(backup_dir / "matlab-managed.json", json.dumps({"groups": managed_groups}, sort_keys=True))
+                write_managed_scope(backup_dir / "matlab-managed.json", {"groups": managed_groups})
 
             updated_files: dict[str, bytes] = {}
             for group_path, updates in group_updates.items():
@@ -1721,6 +1728,10 @@ class MatlabAdapter:
         )
 
     def rollback(self, backup_dir: Path, metadata: Mapping[str, Any] | None = None) -> AdapterResult:
+        try:
+            managed = read_managed_scope(backup_dir / "matlab-managed.json", metadata)
+        except (OSError, ValueError) as error:
+            return AdapterResult(self.target, "failed", False, False, str(error))
         blocked, block_reason, _ = self._ensure_process_stopped()
         if blocked:
             return AdapterResult(
@@ -1788,18 +1799,20 @@ class MatlabAdapter:
         groups_state = state.get("groups")
         if not isinstance(groups_state, dict):
             return AdapterResult(self.target, "failed", False, False, "MATLAB backup state is missing group snapshots", version=MATLAB_MLSETTINGS_SCHEMA_V1)
-        managed_path = backup_dir / "matlab-managed.json"
-        managed_filter: dict[str, set[str]] | None = None
-        if managed_path.is_file():
-            try:
-                loaded_managed = json.loads(managed_path.read_text(encoding="utf-8"))
-                if isinstance(loaded_managed, dict) and isinstance(loaded_managed.get("groups"), dict):
-                    managed_filter = {str(g): set(ks) for g, ks in loaded_managed["groups"].items() if isinstance(ks, list)}
-            except (OSError, json.JSONDecodeError):
-                managed_filter = None
-        elif getattr(self, "_last_managed_groups", None) is not None:
-            managed_filter = {str(g): set(ks) for g, ks in self._last_managed_groups.items()}
-        if managed_filter is not None:
+        try:
+            groups = managed.get("groups") if managed is not None else getattr(self, "_last_managed_groups", None)
+            if managed is not None and (
+                not isinstance(groups, dict) or not groups or any(
+                    group not in groups_state or not isinstance(keys, list)
+                    or not all(key in groups_state[group]["entries"] for key in keys)
+                    for group, keys in groups.items()
+                )
+            ):
+                raise ValueError("Invalid MATLAB rollback scope")
+        except (OSError, KeyError, ValueError, TypeError) as error:
+            return AdapterResult(self.target, "failed", False, False, str(error))
+        if groups is not None:
+            managed_filter = {g: set(keys) for g, keys in groups.items()}
             groups_state = {
                 g: {**info, "entries": {k: v for k, v in (info.get("entries") or {}).items() if k in managed_filter[g]}}
                 for g, info in groups_state.items()

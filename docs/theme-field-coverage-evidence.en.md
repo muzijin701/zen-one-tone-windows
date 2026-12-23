@@ -3,7 +3,7 @@
 [简体中文](theme-field-coverage-evidence.md)
 
 > [!NOTE]
-> As of `2026-12-23`, this document is synced to the current baseline (Appearance policy `2026-12-23.v24` / Field inventory `2026-12-23.v10`). It separates public field inventories, installed-version capabilities, configuration readback, and real rendering; `verified` configuration does not equal visual rendering acceptance.
+> As of `2026-12-23`, this document is synced to the current baseline (Appearance policy `2026-12-23.v25` / Field inventory `2026-12-23.v10`). It separates public field inventories, installed-version capabilities, configuration readback, and real rendering; `verified` configuration does not equal visual rendering acceptance.
 
 ## Pinned sources and applicability
 
@@ -21,7 +21,7 @@
 
 ## Safety policy and verification notes
 
-- `Appearance policy 2026-12-23.v24` (`oklch-tonal-ramp-v4-tinted` + decoupled typography/canonical CSS `px` conversion/non-admin scaling + Copilot v1.8.0 `user_settings`), dual-mode Palettes, `typography`, frozen instances, and field capabilities are hashed together into the Plan Hash; older Plans are retired ([ADR 0028](adr/0028-decoupled-typography-and-non-admin-scaling.en.md) · [ADR 0029](adr/0029-oklch-tonal-ramp-dual-mode-palette.en.md)), while new Transaction Rollback remains independent of Plan loading.
+- `Appearance policy 2026-12-23.v25` (`oklch-tonal-ramp-v4-tinted` + decoupled typography/canonical CSS `px` conversion/non-admin scaling + Copilot v1.8.0 `user_settings`), dual-mode Palettes, `typography`, frozen instances, and field capabilities are hashed together into the Plan Hash; older Plans are retired ([ADR 0028](adr/0028-decoupled-typography-and-non-admin-scaling.en.md) · [ADR 0029](adr/0029-oklch-tonal-ramp-dual-mode-palette.en.md)), while new Transaction Rollback remains independent of Plan loading.
 - `chrome`, `matlab`, `github-copilot`, and `deepseek-harness` use `Managed process shutdown` on write operations (3-second graceful shutdown followed by forceful termination, with no automatic relaunch), backed by a fail-closed `Live-process write guard` verified at entry and again before commit/`os.replace`.
 - Solid appearance policy does not mechanically force editor decoration overlays to be opaque; text is checked against actual composited backgrounds.
 - Real Windows desktop rendering, TRAE/Antigravity IDE private AI panels, MATLAB toolstrip chrome, Chrome internal Material 3 tonal derivations, the ChatGPT App embedded terminal, and real SSH sessions continue to report `rendering_verification = untested` and require manual visual acceptance (see [Testing](testing.en.md)).

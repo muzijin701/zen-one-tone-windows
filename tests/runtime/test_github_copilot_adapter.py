@@ -636,3 +636,40 @@ def test_github_copilot_legacy_v7_snapshot_rolls_back_cleanly(tmp_path):
     assert absent_res.verified is True
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
         assert conn.execute("SELECT key FROM app_state").fetchall() == []
+
+
+def test_copilot_first_scale_rollback_keeps_later_app_state(tmp_path):
+    db = _create_copilot_db(tmp_path / "data.db")
+    adapter = GitHubCopilotAdapter(data_db_path=db, process_probe=lambda: ("stopped", "test"))
+    store = TransactionStore(tmp_path / "tx")
+    adapters = {adapter.target: adapter}
+    plan = create_plan(None, adapters, typography={"copilot_ui_scale": 125},
+                       target_instances={adapter.target: adapter.target_instance()})
+    record = apply_plan(plan, adapters, store, confirm=True)
+    assert record.status == TransactionStatus.APPLIED
+    report = adapter.verify(plan).metadata
+    assert report["preset_approximated"] is False
+    assert report["field_capabilities"]["user_settings.appearance.theme.name"] == "not-applicable"
+    assert report["field_capabilities"]["app_state.theme-app-state-v1.state.codeFontScale"] == "not-applicable"
+    state = _read_db_rows(db)[1]
+    assert state["state"] == {"uiFontScale": 125}
+    state["state"].update(codeFontScale=135, recentThemes=["Nord"])
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        conn.execute("UPDATE app_state SET value=? WHERE key=?", (json.dumps(state), THEME_APP_STATE_KEY))
+        conn.commit()
+    assert store.rollback(record.id, adapters).status == TransactionStatus.ROLLED_BACK
+    assert _read_db_rows(db)[1]["state"] == {"codeFontScale": 135, "recentThemes": ["Nord"]}
+
+
+def test_verify_checks_first_paint_color_for_the_recorded_tone(tmp_path):
+    db = _create_copilot_db(tmp_path / "data.db")
+    adapter = GitHubCopilotAdapter(data_db_path=db, app_mode="light", process_probe=lambda: ("stopped", "test"))
+    plan = create_plan("#008000", [adapter.target], target_instances={adapter.target: adapter.target_instance()})
+    apply_plan(plan, {adapter.target: adapter}, TransactionStore(tmp_path / "tx"), confirm=True)
+    fp = _read_db_rows(db)[2]
+    assert fp["tone"] == "light"
+    fp["tone"] = "dark"
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        conn.execute("UPDATE app_state SET value=? WHERE key=?", (json.dumps(fp), FIRST_PAINT_KEY))
+        conn.commit()
+    assert not adapter.verify(plan).verified

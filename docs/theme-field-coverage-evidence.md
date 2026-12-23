@@ -3,7 +3,7 @@
 [English](theme-field-coverage-evidence.en.md)
 
 > [!NOTE]
-> 本文档自 `2026-12-23` 起同步更新至当前基线（Appearance policy `2026-12-23.v24` / Field inventory `2026-12-23.v10`）。本记录区分公开清单、安装版本能力、配置回读与真实渲染；配置 `verified` 不等同于视觉渲染验收。
+> 本文档自 `2026-12-23` 起同步更新至当前基线（Appearance policy `2026-12-23.v25` / Field inventory `2026-12-23.v10`）。本记录区分公开清单、安装版本能力、配置回读与真实渲染；配置 `verified` 不等同于视觉渲染验收。
 
 ## 固定来源与适用性
 
@@ -21,7 +21,7 @@
 
 ## 安全策略与验证说明
 
-- `Appearance policy 2026-12-23.v24`（纯 OKLCH 显色色调阶梯 `oklch-tonal-ramp-v4-tinted` + 解耦排版/规范 CSS px 换算/免管理员缩放 + Copilot v1.8.0 `user_settings`）、双模式 Palette、`typography`、冻结实例与字段能力共同纳入 Plan Hash；旧版 Plan 已停用（[ADR 0028](adr/0028-decoupled-typography-and-non-admin-scaling.md) · [ADR 0029](adr/0029-oklch-tonal-ramp-dual-mode-palette.md)），新版事务 Rollback 独立于 Plan 加载。
+- `Appearance policy 2026-12-23.v25`（纯 OKLCH 显色色调阶梯 `oklch-tonal-ramp-v4-tinted` + 解耦排版/规范 CSS px 换算/免管理员缩放 + Copilot v1.8.0 `user_settings`）、双模式 Palette、`typography`、冻结实例与字段能力共同纳入 Plan Hash；旧版 Plan 已停用（[ADR 0028](adr/0028-decoupled-typography-and-non-admin-scaling.md) · [ADR 0029](adr/0029-oklch-tonal-ramp-dual-mode-palette.md)），新版事务 Rollback 独立于 Plan 加载。
 - `chrome`、`matlab`、`github-copilot` 与 `deepseek-harness` 在写操作阶段采用 `Managed process shutdown`（先温和关闭 3 秒再强杀、写完不自动重开），并由入口与提交/`os.replace` 前二次 fail-closed `Live-process write guard` 复核退出。
 - 实心窗口策略不把编辑器装饰叠层机械改为不透明；文字按真实合成背景验算。
 - 真实 Windows 桌面渲染、TRAE/Antigravity IDE 私有 AI 面板、MATLAB 工具条 Chrome、Chrome 内部 Material 3 派生色阶、ChatGPT App 内嵌终端与真实 SSH 仍以 `rendering_verification = untested` 报告，需结合人工视觉验收（详见 [测试说明](testing.md)）。

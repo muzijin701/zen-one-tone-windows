@@ -79,3 +79,7 @@ Real theme changes follow `sync` or Preview → confirmed Plan Apply → read-on
 - Chrome covers the local-only write policy for both signed-out and signed-in profiles (never mutating `sync.*` toggles or `Secure Preferences`), `account_values` cloud theme/font override caveats, and backward-compatible rollback of legacy snapshots that recorded sync keys. See [ADR 0028](adr/0028-decoupled-typography-and-non-admin-scaling.en.md).
 - ChatGPT App covers first-time initialization with only a valid `[desktop]` table and field-level Rollback that preserves subsequent edits to unrelated desktop settings, theme keys and other tables.
 - GitHub Copilot covers first-time writes under v1.8.0+ `user_settings` and `app_state.theme-app-state-v1`, always automatically applying the closest preset, fail-closed skipping of legacy databases missing `user_settings`, and field-level Rollback preserving subsequent edits to unrelated `user_settings` and business tables. See [ADR 0024](adr/0024-bind-theme-compatibility-to-plan.en.md).
+
+## Scope and recovery regressions
+
+Run the default suite with Node.js on PATH to exercise the packaged Harness `host.js` in an isolated desktop profile. Without Node.js the two injection tests are skipped. Fixtures cover upgrade failure and recovery, damaged manifests, Terminal nested comments, explicit Chrome nulls, Copilot row edits and first-paint drift, high contrast, display hotplug and adjacent seed colors. These checks do not exercise live desktop rendering.

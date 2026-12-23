@@ -79,3 +79,7 @@ Get-Content -Raw .\scripts\terminal_readability_sample.py | ssh <existing-host> 
 - Chrome 覆盖未登录与已登录 Profile 的本地只写策略（绝不修改任何 `sync.*` 开关与 `Secure Preferences`）、`account_values` 主题/字体覆盖提示以及兼容含旧同步键的历史快照回滚。见 [ADR 0028](adr/0028-decoupled-typography-and-non-admin-scaling.md)。
 - ChatGPT App 覆盖仅含有效 `[desktop]` 表的首次初始化，以及保留后续对无关桌面设置、主题键和其他表修改的字段级 Rollback。
 - GitHub Copilot 覆盖 v1.8.0+ `user_settings` 与 `app_state.theme-app-state-v1` 的首次写入、始终自动选择最近预设、对缺失 `user_settings` 表的旧版库 fail-closed 跳过，以及保留后续无关 `user_settings`/业务表编辑的字段级 Rollback。见 [ADR 0024](adr/0024-bind-theme-compatibility-to-plan.md)。
+
+## 范围与恢复回归
+
+将 Node.js 加入 PATH 后运行默认套件，即可在隔离的桌面配置中执行随包的 Harness `host.js`。没有 Node.js 时跳过两项注入测试。fixture 覆盖升级失败与恢复、清单损坏、Terminal 嵌套注释、Chrome 显式空值、Copilot 行内编辑与首屏漂移、高对比度、显示器热插拔和相邻主色。这些检查不涉及真实桌面渲染。

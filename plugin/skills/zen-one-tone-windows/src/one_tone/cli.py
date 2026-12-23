@@ -41,7 +41,7 @@ from .plan import (
     Plan, PlanIntegrityError, create_plan, load_plan, save_plan,
 )
 from .storage import json_safe
-from .transaction import TransactionStatus, TransactionStore, apply_plan, verify_plan
+from .transaction import TransactionStatus, TransactionStore, apply_plan, detect_target, verify_plan
 from .typography import VALID_ANTIGRAVITY_FONTS, parse_display_scale_args, target_has_typography_work
 
 DEFAULT_TARGETS = (
@@ -426,7 +426,7 @@ def _preview(args: argparse.Namespace) -> int:
     targets = _target_names(args.targets)
     typography = _typography_from_args(args)
     adapters = build_target_adapters(targets, args.state_dir)
-    detected = {target: adapter.detect() for target, adapter in adapters.items()}
+    detected = {target: detect_target(adapter, has_color=args.seed_color is not None) for target, adapter in adapters.items()}
     target_instances = {
         target: adapter.target_instance()
         for target, adapter in adapters.items()
@@ -549,7 +549,7 @@ def _sync(args: argparse.Namespace) -> int:
     targets = _target_names(args.targets)
     typography = _typography_from_args(args)
     preview_adapters = build_target_adapters(targets, args.state_dir)
-    detected = {target: adapter.detect() for target, adapter in preview_adapters.items()}
+    detected = {target: detect_target(adapter, has_color=args.seed_color is not None) for target, adapter in preview_adapters.items()}
     target_instances = {
         target: adapter.target_instance()
         for target, adapter in preview_adapters.items()

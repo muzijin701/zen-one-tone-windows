@@ -215,28 +215,24 @@ def test_windows_text_scale_and_display_scaling_apply_verify_rollback_and_fail_c
 
 
 def test_windows_display_scale_rejects_monitor_without_snapshot_and_fails_missing_rollback_scale(tmp_path):
-    class HotplugDesktop(InMemoryDesktopBackend):
-        def __init__(self) -> None:
-            super().__init__(
-                wallpaper="C:\\wallpapers\\orig.png",
-                displays=[
-                    {"id": "d-0", "name": "BuiltIn", "current_scale": 100, "recommended_scale": 100, "allowed_scales": [100, 125, 150]},
-                ],
-            )
-            self._calls = 0
-
-        def get_display_scales(self) -> list[dict[str, object]]:
-            self._calls += 1
-            # Calls 1 (target_instance) and 2 (snapshot) see only d-0; call 3 (apply) sees hotplugged d-1.
-            if self._calls >= 3 and len(self.displays) == 1:
-                self.displays.append(
-                    {"id": "d-1", "name": "External", "current_scale": 100, "recommended_scale": 100, "allowed_scales": [100, 125, 150]}
-                )
-            return super().get_display_scales()
+    class HotplugAdapter(WindowsAdapter):
+        def snapshot(self, backup_dir):
+            # d-1 is present at Preview and Apply, but disconnected during Snapshot.
+            external = desktop.displays.pop()
+            try:
+                return super().snapshot(backup_dir)
+            finally:
+                desktop.displays.append(external)
 
     registry = InMemoryRegistryBackend({"CurrentBuild": "26200", "AppsUseLightTheme": 1, "SystemUsesLightTheme": 0})
-    desktop = HotplugDesktop()
-    adapter = WindowsAdapter(WindowsConfig(tmp_path / "wallpapers"), registry, desktop)
+    desktop = InMemoryDesktopBackend(
+        wallpaper="C:\\wallpapers\\orig.png",
+        displays=[
+            {"id": "d-0", "name": "BuiltIn", "current_scale": 100, "recommended_scale": 100, "allowed_scales": [100, 125, 150]},
+            {"id": "d-1", "name": "External", "current_scale": 100, "recommended_scale": 100, "allowed_scales": [100, 125, 150]},
+        ],
+    )
+    adapter = HotplugAdapter(WindowsConfig(tmp_path / "wallpapers"), registry, desktop)
     plan = create_plan(
         None,
         ["windows"],
@@ -248,6 +244,7 @@ def test_windows_display_scale_rejects_monitor_without_snapshot_and_fails_missin
     assert record.status == TransactionStatus.FAILED
     apply_op = [op for op in record.results["windows"] if op["operation"] == "apply"][0]
     assert apply_op["metadata"]["aborted_before_write"] is True
+    assert "missing original scale for: d-1" in apply_op["message"]
     assert all(d["current_scale"] == 100 for d in desktop.displays)
 
     # Rollback must also fail verification if a managed display lacks a saved scale in windows.json
@@ -318,6 +315,7 @@ def test_chrome_typography_writes_zyyy_and_hans_without_touching_sync_and_rolls_
     verified = adapter.verify(plan)
     assert verified.verified is True
     assert verified.metadata["sync_caveat"] is True
+    assert verified.metadata["field_capabilities"]["browser.theme.user_color2"] == "not-applicable"
 
     # Rollback removes newly created webkit containers and keeps post-apply color edits
     written["browser"]["theme"]["user_color2"] = -123456
@@ -566,6 +564,7 @@ def test_antigravity_app_discrete_typeface_and_dual_font_size_sync(tmp_path):
     assert partial_record.status == TransactionStatus.PARTIAL
     v = adapter.verify(partial_plan)
     assert v.status == "partial"
+    assert v.metadata["field_capabilities"]["jetski.typeface"] == "unsupported"
     assert v.verified is True
     assert json.loads(storage_path.read_text(encoding="utf-8"))["jetski.typeface"] == "google-sans"
 
@@ -845,3 +844,163 @@ def test_run_one_tone_launcher_compact_json_strips_verbose_inventory():
     assert compact["plan_id"] == "plan-123"
     meta = compact["targets"][0]["metadata"]
     assert meta == {"target_instance": {"status": "ok"}}
+
+
+
+def test_terminal_font_only_preserves_nested_comments_and_later_edits(tmp_path):
+    from one_tone.storage import loads_jsonc
+
+    path = tmp_path / "settings.json"
+    path.write_text("""{
+      "profiles": {
+        "defaults": {"font": {/* keep */ "weight": "bold"}},
+        "list": [// my profile
+          {"name": "pwsh", "font": {"face": "Custom"}}
+        ]
+      }
+    }""")
+    adapter = TerminalAdapter(path, discover_shell=False)
+    plan = create_plan(None, ["terminal"], typography={"mono_font": "Consolas"},
+                       target_instances={"terminal": adapter.target_instance()})
+    store = TransactionStore(tmp_path / "tx")
+    record = apply_plan(plan, {"terminal": adapter}, store, confirm=True)
+    raw = path.read_text()
+    assert "// my profile" in raw and "/* keep */" in raw
+    assert loads_jsonc(raw)["profiles"]["defaults"]["font"]["face"] == "Consolas"
+    fields = adapter.verify(plan).metadata["field_capabilities"]
+    assert fields["profile.font.face"] == "verified"
+    assert fields["profile.font.size"] == "not-applicable"
+    assert fields["profile.colorScheme"] == plan.field_capabilities["terminal"]["profile.colorScheme"] != "verified"
+    path.write_text(raw.replace('"profiles":', '"theme":"light", "profiles":')
+                    .replace('"bold"', '"normal", "size": 15')
+                    .replace('// my profile', '{"name":"added"}, // my profile'))
+    restored = store.rollback(record.id, {"terminal": TerminalAdapter(path, discover_shell=False)})
+    assert restored.status == TransactionStatus.ROLLED_BACK
+    result = loads_jsonc(path.read_text())
+    assert result["theme"] == "light"
+    assert result["profiles"]["defaults"]["font"] == {"weight": "normal", "size": 15}
+    assert result["profiles"]["list"][0]["name"] == "added"
+    assert "// my profile" in path.read_text() and "/* keep */" in path.read_text()
+
+
+def test_windows_frozen_monitors_across_preview_apply_verify(tmp_path):
+    desktop = InMemoryDesktopBackend()
+    adapter = WindowsAdapter(WindowsConfig(tmp_path), InMemoryRegistryBackend({"CurrentBuild": "26200"}), desktop)
+    adapter.detect()
+    plan = create_plan(None, ["windows"], typography={"display_scales": {"*": 125}},
+                       target_instances={"windows": adapter.target_instance()})
+    save_plan(plan, tmp_path)
+    plan = load_plan(plan.id, tmp_path)
+    desktop.displays.append({**desktop.displays[0], "id": "other"})
+    record = apply_plan(plan, {"windows": adapter}, TransactionStore(tmp_path / "tx"), confirm=True)
+    assert record.status == TransactionStatus.FAILED
+    assert [d["current_scale"] for d in desktop.displays] == [100, 100]
+    desktop.displays.pop(0)
+    desktop.displays[0]["current_scale"] = 125
+    assert not adapter.verify(plan).verified
+
+
+@pytest.mark.parametrize("contrast", [True, None])
+def test_high_contrast_allows_scaling_only(tmp_path, contrast):
+    desktop = InMemoryDesktopBackend()
+    desktop.get_high_contrast = lambda: contrast
+    registry = InMemoryRegistryBackend({"CurrentBuild": "26200", "TextScaleFactor": 100})
+    adapter = WindowsAdapter(WindowsConfig(tmp_path), registry, desktop)
+    store = TransactionStore(tmp_path / "tx")
+    plan = create_plan(None, ["windows"], typography={"windows_text_scale": 125})
+    record = apply_plan(plan, {"windows": adapter}, store, confirm=True)
+    assert record.status == TransactionStatus.APPLIED
+    assert registry.get_value("TextScaleFactor") == 125
+    assert store.rollback(record.id, {"windows": adapter}).status == TransactionStatus.ROLLED_BACK
+    assert registry.get_value("TextScaleFactor") == 100
+    assert adapter.detect().status == "skipped"
+
+
+@pytest.mark.parametrize("damage", [None, "{", "{}", '{"color": true, "text_scale": false, "display_scales": []}'])
+def test_rollback_rejects_lost_or_corrupt_scope(tmp_path, damage):
+    registry = InMemoryRegistryBackend({"CurrentBuild": "26200", "TextScaleFactor": 100, "AccentColor": 1})
+    desktop = InMemoryDesktopBackend()
+
+    def adapters():
+        return {"windows": WindowsAdapter(WindowsConfig(tmp_path), registry, desktop)}
+
+    store = TransactionStore(tmp_path / "tx")
+    plan = create_plan(None, ["windows"], typography={"windows_text_scale": 125})
+    record = apply_plan(plan, adapters(), store, confirm=True)
+    scope = store.backup_path_for(record.id, "windows") / "windows-managed.json"
+    if damage is None:
+        scope.unlink()
+    else:
+        scope.write_text(damage)
+    registry.set_value("AccentColor", 2)
+    assert store.rollback(record.id, adapters()).status == TransactionStatus.FAILED
+    assert registry.get_value("AccentColor") == 2
+    assert registry.get_value("TextScaleFactor") == 125
+
+
+@pytest.mark.parametrize("webkit", [None, {"webprefs": None}, {"webprefs": {"fonts": {"fixed": None}}}])
+def test_chrome_font_rollback_restores_null_containers(tmp_path, webkit):
+    path = tmp_path / "Preferences"
+    initial = {"webkit": webkit}
+    path.write_text(json.dumps(initial))
+    adapter = ChromeAdapter(preferences_path=path, process_probe=_stopped_probe)
+    plan = create_plan(None, ["chrome"], typography={"mono_font": "Consolas"},
+                       target_instances={"chrome": adapter.target_instance()})
+    store = TransactionStore(tmp_path / "tx")
+    record = apply_plan(plan, {"chrome": adapter}, store, confirm=True)
+    assert record.status == TransactionStatus.APPLIED
+    assert store.rollback(record.id, {"chrome": adapter}).status == TransactionStatus.ROLLED_BACK
+    assert json.loads(path.read_text()) == initial
+
+
+@pytest.mark.parametrize("target", ["chrome", "matlab", "github-copilot", "terminal"])
+@pytest.mark.parametrize("damage", ["truncated", "missing"])
+def test_font_rollback_fails_closed_before_writing_with_damaged_scope(tmp_path, target, damage):
+    if target == "chrome":
+        path = tmp_path / "Preferences"
+        path.write_text("{}")
+        adapter = ChromeAdapter(preferences_path=path, process_probe=_stopped_probe)
+    elif target == "matlab":
+        path = _make_matlab_archive(tmp_path / "R2026a/matlab.mlsettings")
+        adapter = MatlabAdapter(settings_path=path, is_running_fn=lambda: False)
+    elif target == "github-copilot":
+        path = tmp_path / "data.db"
+        with contextlib.closing(sqlite3.connect(path)) as conn:
+            conn.executescript("""
+                CREATE TABLE user_settings(kind TEXT, name TEXT, value TEXT, revision INTEGER,
+                    updated_at TEXT, deleted INTEGER, PRIMARY KEY(kind, name));
+                CREATE TABLE app_state(key TEXT PRIMARY KEY, value TEXT);
+            """)
+        adapter = GitHubCopilotAdapter(data_db_path=path, process_probe=_stopped_probe)
+    else:
+        path = tmp_path / "settings.json"
+        path.write_text('{"profiles":{"list":[{"name":"pwsh"}]}}')
+        adapter = TerminalAdapter(path, discover_shell=False)
+    adapters = {target: adapter}
+    plan = create_plan(None, adapters, typography={"mono_font": "Consolas"},
+                       target_instances={target: adapter.target_instance()})
+    store = TransactionStore(tmp_path / "tx")
+    record = apply_plan(plan, adapters, store, confirm=True)
+    assert record.status in {TransactionStatus.APPLIED, TransactionStatus.PARTIAL}
+    original = path.read_bytes()
+    scope = store.backup_path_for(record.id, target) / f"{target}-managed.json"
+    if damage == "truncated":
+        scope.write_text("{")
+    else:
+        scope.unlink()
+        scope.with_suffix(".sha256").unlink()
+    assert store.rollback(record.id, adapters).status == TransactionStatus.FAILED
+    assert path.read_bytes() == original
+
+
+def test_windows_same_name_requires_display_id(tmp_path):
+    desktop = InMemoryDesktopBackend(monitor_count=2)
+    for d in desktop.displays:
+        d["name"] = "DELL"
+    adapter = WindowsAdapter(WindowsConfig(tmp_path), InMemoryRegistryBackend({"CurrentBuild": "26200"}), desktop)
+    store = TransactionStore(tmp_path / "tx")
+    for selector, status in [("DELL", TransactionStatus.FAILED), ("display-1", TransactionStatus.APPLIED)]:
+        plan = create_plan(None, ["windows"], typography={"display_scales": {selector: 125}},
+                           target_instances={"windows": adapter.target_instance()})
+        assert apply_plan(plan, {"windows": adapter}, store, confirm=True).status == status
+    assert [d["current_scale"] for d in desktop.displays] == [100, 125]

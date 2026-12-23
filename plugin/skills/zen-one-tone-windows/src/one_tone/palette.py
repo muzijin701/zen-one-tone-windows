@@ -334,7 +334,8 @@ def _disambiguate_semantic_hue(
     if distance >= radius or tint <= 1e-6:
         return semantic_hue
     strength = min(1.0, tint / 0.05) * ((1.0 - distance / radius) ** 2)
-    direction = 1.0 if delta >= 0 else -1.0
+    # Fade the signed displacement through zero at the semantic hue.
+    direction = max(-1.0, min(1.0, delta / 0.01))
     shifted = (semantic_hue + direction * max_shift * strength) % 1.0
     if role == "success_text":
         # Keep success strictly inside pure green (<= 149.4 deg) so green themes never drift cyan/teal.

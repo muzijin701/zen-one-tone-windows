@@ -19,9 +19,11 @@ from .base import (
     AdapterResult,
     close_windows_process,
     create_kernel32,
-    field_capabilities,
+    plan_capabilities,
     probe_windows_process,
+    read_managed_scope,
     verify_unredirected_path,
+    write_managed_scope,
 )
 
 CHROME_PREFERENCES_SCHEMA_V1 = "chrome-preferences-v1"
@@ -472,6 +474,7 @@ def _atomic_write_preferences(target_path: Path, payload: Mapping[str, Any], *, 
 
 
 class ChromeAdapter:
+    uses_managed_scope = True
     target = "chrome"
 
     def __init__(
@@ -586,7 +589,7 @@ class ChromeAdapter:
         return _check
 
     def _metadata(self, plan: Plan | None = None, status: str = "supported", *, target_instance: dict[str, Any] | None = None, sync_caveat: bool = False) -> dict[str, Any]:
-        statuses = {name: status if cap == "supported" else cap for name, cap in field_capabilities(self.target).items()}
+        statuses = plan_capabilities(self.target, plan, status)
         values = _generated_values(plan) if plan is not None else {}
         instance = target_instance if target_instance is not None else self.target_instance()
         return {
@@ -659,6 +662,10 @@ class ChromeAdapter:
                 "profile": str(instance.get("profile") or path.parent.name),
                 "snapshot_sha256": hashlib.sha256(raw_bytes).hexdigest(),
                 "containers": containers,
+                "null_containers": [
+                    key for key, parts in _CONTAINER_CLEANUP_ORDER
+                    if key in containers and _get_nested(payload, parts) == (True, None)
+                ],
                 "entries": entries,
             }
             atomic_write_text(backup_dir / "chrome-state.json", json.dumps(state_payload, ensure_ascii=False, sort_keys=True))
@@ -720,7 +727,7 @@ class ChromeAdapter:
 
             self._last_managed_keys = touched_keys
             if backup_dir is not None:
-                atomic_write_text(backup_dir / "chrome-managed.json", json.dumps({"managed_keys": touched_keys}, sort_keys=True))
+                write_managed_scope(backup_dir / "chrome-managed.json", {"managed_keys": touched_keys})
 
             _atomic_write_preferences(path, updated, pre_replace_check=self._pre_replace_guard(path, raw_bytes, None))
             replaced = True
@@ -828,6 +835,15 @@ class ChromeAdapter:
         state, frozen_path, state_err = self._load_rollback_state(backup_dir, metadata)
         if state is None or frozen_path is None:
             return self._fail(state_err)
+        try:
+            managed = read_managed_scope(backup_dir / "chrome-managed.json", metadata)
+            keys = managed.get("managed_keys") if managed is not None else self._last_managed_keys
+            if managed is not None and (not isinstance(keys, list) or not keys
+                                       or not all(isinstance(k, str) and k in state["entries"] for k in keys)):
+                raise ValueError("Invalid Chrome rollback scope")
+            allowed_keys = set(keys) if keys is not None else None
+        except (OSError, ValueError) as error:
+            return self._fail(str(error))
         sync_binding = state.get("chrome_sync_binding")
         ok_load, raw_bytes, current_payload, load_err = _read_and_validate_preferences(frozen_path)
         if not ok_load or current_payload is None:
@@ -847,17 +863,6 @@ class ChromeAdapter:
                 return self._fail(f"Chrome rollback aborted (Preferences invalid after shutdown): {load_err}")
 
         entries_state, containers_state, replaced = state["entries"], state["containers"], False
-        managed_path = backup_dir / "chrome-managed.json"
-        allowed_keys: set[str] | None = None
-        if managed_path.is_file():
-            try:
-                loaded_managed = json.loads(managed_path.read_text(encoding="utf-8"))
-                if isinstance(loaded_managed, dict) and isinstance(loaded_managed.get("managed_keys"), list):
-                    allowed_keys = {str(k) for k in loaded_managed["managed_keys"]}
-            except (OSError, json.JSONDecodeError):
-                allowed_keys = None
-        elif self._last_managed_keys is not None:
-            allowed_keys = set(self._last_managed_keys)
         try:
             snapshotted_keys = _ALL_SNAPSHOTTED_KEYS
             cleanup_order = _CONTAINER_CLEANUP_ORDER
@@ -880,15 +885,23 @@ class ChromeAdapter:
                 key_state = entries_state[dotted]
                 _set_nested(restored_payload, parts, copy.deepcopy(key_state["value"])) if key_state.get("existed") else _pop_nested(restored_payload, parts)
             for container_key, parts in cleanup_order:
-                if containers_state.get(container_key) is False:
+                if containers_state.get(container_key) is False and any(
+                    path[:len(parts)] == parts for path, _ in active_keys
+                ):
                     existed, val = _get_nested(restored_payload, parts)
                     if existed and isinstance(val, dict) and not val:
-                        _pop_nested(restored_payload, parts)
+                        if container_key in state.get("null_containers", []):
+                            _set_nested(restored_payload, parts, None)
+                        else:
+                            _pop_nested(restored_payload, parts)
 
             _atomic_write_preferences(frozen_path, restored_payload, pre_replace_check=self._pre_replace_guard(frozen_path, raw_bytes, sync_binding))
             replaced = True
             ok_verify, _, verify_payload, _ = _read_and_validate_preferences(frozen_path)
             restored = ok_verify and verify_payload is not None and all(
+                _get_nested(verify_payload, parts) == _get_nested(restored_payload, parts)
+                for _, parts in cleanup_order
+            ) and all(
                 (existed and actual == entries_state[dotted]["value"] and type(actual) is type(entries_state[dotted]["value"]))
                 if entries_state[dotted].get("existed") else (not existed)
                 for parts, dotted in active_keys

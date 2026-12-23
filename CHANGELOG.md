@@ -6,7 +6,7 @@
 
 ### 破坏性变更
 
-- `preview` 与 `sync` 改为对称具名参数（如 `--seed-color '#008000'`、`--sans-font`、`--mono-font`），不再接受旧版主色位置参数；升级至外观策略 `2026-12-23.v24`，旧版 Plan 需重新执行 `preview` 后再应用，已有事务的回滚仍独立可用。
+- `preview` 与 `sync` 改为对称具名参数（如 `--seed-color '#008000'`、`--sans-font`、`--mono-font`），不再接受旧版主色位置参数；升级至外观策略 `2026-12-23.v25`，旧版 Plan 需重新执行 `preview` 后再应用，已有事务的回滚仍独立可用。
 - 移除 `cursor` 目标特判，并停止支持 GitHub Copilot 旧版 v1.6.0（`theme-settings-v2`），仅支持 v1.8.0+（`user_settings` + `theme-app-state-v1`）。
 - Chrome 改为纯本地写入，不再自动修改任何云端同步开关（`sync.*`）；如存在 `account_values` 云端覆盖，`verify` 会明确提示。升级前如需恢复旧版改动过的同步开关，仍可使用历史事务回滚。
 
@@ -18,6 +18,8 @@
 
 ### 改进与修复
 
+- 显示缩放核对 Preview 选定的屏幕，高对比度下仍可单独缩放。Terminal 字体与 Copilot 缩放回滚保留无关编辑。恢复清单丢失或损坏时停止回滚。（#23 @muzijin701）
+- Harness 支持同时加载字体与配色。Apply 可将校验通过的 `0.1.0` 主题组件升级至 `0.2.0`，Rollback 可恢复旧组件。（#23 @muzijin701）
 - 重构双模式配色引擎为纯 OKLCH 显色色调阶梯（`oklch-tonal-ramp-v4-tinted`）：保留浅深模式清晰的主题底色辨识度与自然彩度，温和提亮深色强调色，彻底移除遗留 HLS 冷蓝正文并锁定绿色 `success` 不向青蓝漂移，单次生成速度大幅提升。
 - 修复 Windows Terminal MSIX（`WindowsApps\wt.EXE`）版本探测、GitHub Copilot `COPILOT_HOME` Scoop 联接点路径规范化，以及 DeepSeek Harness `0.3.0-rc.4` 插件引擎兼容。
 - GitHub Copilot 桌面端始终自动选用最接近的内置双模式预设并如实报告 `partial`；Skill 启动器 `scripts/run_one_tone.py` 默认输出精简 JSON（可通过 `--verbose` 查看全量字段）。

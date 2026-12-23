@@ -21,17 +21,23 @@ from ..dsh_theme import (
     DSH_MODE,
     DSH_SOLID,
     DSH_SUPPORTED_VERSIONS,
-    DSH_TYPOGRAPHY_TOKENS,
+    validate_theme_tokens,
     DSH_VERSION,
     theme_tokens,
 )
 from ..plan import Plan
 from ..storage import atomic_write_bytes
-from .base import AdapterResult, close_windows_process, field_capabilities, probe_windows_process, verify_unredirected_path
+from .base import AdapterResult, close_windows_process, plan_capabilities, probe_windows_process, verify_unredirected_path
 
 _FILES = Path(__file__).resolve().parents[1] / "dsh_bundle"
 _EXECUTABLE = "DeepSeek Harness.exe"
 _ARCHIVE = f"{DSH_BUNDLE}-{DSH_BUNDLE_VERSION}.tgz"
+_LEGACY_ARCHIVE = f"{DSH_BUNDLE}-0.1.0.tgz"
+# Canonical uncompressed tar digests for the released and dual-engine 0.1.0 packages.
+_LEGACY_TAR_DIGESTS = {
+    "4f424c6ac1221c319d58901fe860fbec094271e87b219b9798fd1261aeb96314",
+    "7cbfcfbc0789a90ad1e35bc19f008179661197c9c69367c9f055a82de9151d72",
+}
 _CONFLICTS = {"dsh-any-background", "@dshthemes/ui", "dsh-theme-vivid"}
 _BUNDLE_FILES = ("package.json", "cordis.patch.yml", "host.js", "client.js")
 
@@ -53,11 +59,11 @@ def _read(path: Path, *, optional: bool = False) -> bytes | None:
     return path.read_bytes()
 
 
-def _bundle_tar_bytes() -> bytes:
+def _bundle_tar_bytes(directory: Path = _FILES) -> bytes:
     tar_bytes = io.BytesIO()
     with tarfile.open(fileobj=tar_bytes, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         for name in _BUNDLE_FILES:
-            data = (_FILES / name).read_bytes()
+            data = (directory / name).read_bytes()
             entry = tarfile.TarInfo(f"package/{name}")
             entry.size = len(data)
             entry.mode = 0o644
@@ -69,10 +75,10 @@ def _bundle_bytes() -> bytes:
     return gzip.compress(_bundle_tar_bytes(), mtime=0)
 
 
-def _archive_matches_bundle(archive: bytes | None) -> bool:
+def _archive_matches_bundle(archive: bytes | None, expected: bytes | None = None) -> bool:
     if archive is None:
         return False
-    expected = _bundle_tar_bytes()
+    expected = expected or _bundle_tar_bytes()
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(archive), mode="rb") as stream:
             # Compare contents across gzip implementations and reject trailing payload.
@@ -261,19 +267,34 @@ class DeepSeekHarnessAdapter:
             raise ValueError("Invalid DeepSeek Harness desktop manifest")
         return raw, DSH_BUNDLE in selected, DSH_BUNDLE in dependencies, set(selected)
 
-    def _installed(self) -> bool:
+    def _installed_tar(self) -> bytes | None:
         package = self.profile / "node_modules" / DSH_BUNDLE
-        modules = verify_unredirected_path(package.parent, "DeepSeek Harness node_modules")[0]
-        if not modules or not package.exists():
-            return False
+        if not verify_unredirected_path(package.parent, "DeepSeek Harness node_modules")[0] or not package.exists():
+            return None
         resolved = package.resolve(strict=True)
         if not resolved.is_relative_to(package.parent.resolve()):
-            return False
-        return all(
-            (resolved / name).is_file() and not (resolved / name).is_symlink()
-            and (resolved / name).read_bytes() == (_FILES / name).read_bytes()
-            for name in _BUNDLE_FILES
-        )
+            return None
+        for name in _BUNDLE_FILES:
+            path = resolved / name
+            if not path.is_file() or path.is_symlink() or path.stat().st_size > 128 * 1024:
+                return None
+        return _bundle_tar_bytes(resolved)
+
+    def _installed(self) -> bool:
+        return self._installed_tar() == _bundle_tar_bytes()
+
+    def _legacy_digest(self, manifest: bytes) -> str | None:
+        archive = self.profile / _LEGACY_ARCHIVE
+        pinned = json.loads(manifest)["dependencies"].get(DSH_BUNDLE)
+        if not isinstance(pinned, str) or not pinned.startswith("file:") or (
+            self.profile / pinned.removeprefix("file:")
+        ) != archive:
+            return None
+        installed = self._installed_tar()
+        if _digest(installed) not in _LEGACY_TAR_DIGESTS:
+            return None
+        data = _read(archive)
+        return _digest(data) if _archive_matches_bundle(data, installed) else None
 
     def _inspect(self) -> dict:
         self._runtime()
@@ -290,14 +311,17 @@ class DeepSeekHarnessAdapter:
         ready = enabled and dependency and self._installed()
         if ready and not _archive_matches_bundle(archive):
             raise ValueError("The installed One-Tone bundle has no matching local archive")
-        if not ready and (enabled or dependency or archive is not None or palette is not None):
+        upgrade = None
+        if not ready and enabled and dependency and archive is None:
+            upgrade = self._legacy_digest(manifest)
+        if not ready and not upgrade and (enabled or dependency or archive is not None or palette is not None):
             raise ValueError("Existing One-Tone bundle is disabled, modified, or incomplete")
         if palette is not None:
             obj = json.loads(palette)
             if not isinstance(obj, dict) or obj.get("schema") != 1:
                 raise ValueError("Unknown One-Tone palette format")
         return {"manifest": manifest, "profile": profile, "home": home,
-                "mode": mode, "palette": palette, "ready": ready}
+                "mode": mode, "palette": palette, "ready": ready, "upgrade": upgrade}
 
     def target_instance(self) -> dict[str, Any]:
         return self._instance
@@ -314,11 +338,15 @@ class DeepSeekHarnessAdapter:
             self._instance = {"status": "ok", "home": str(self.home), "executable": str(self.executable),
                               "version": self._desktop_version, "install_bundle": not state["ready"],
                               "bundle_sha256": _digest(_bundle_bytes())}
+            if state["upgrade"]:
+                self._instance["upgrade_from_sha256"] = state["upgrade"]
             if self._frozen is not None and self._instance != self._frozen:
                 raise ValueError("DeepSeek Harness instance or bundle state changed. Run Preview again")
         except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as error:
             return AdapterResult(self.target, "skipped", False, False, str(error))
         message = "First Apply installs and enables the One-Tone theme bundle" if not state["ready"] else "One-Tone theme bundle is already installed"
+        if state["upgrade"]:
+            message = f"Apply upgrades the verified One-Tone theme bundle from 0.1.0 to {DSH_BUNDLE_VERSION}"
         return AdapterResult(
             self.target, "ok", False, False, message + ". Writes use managed process shutdown",
             version=self._desktop_version,
@@ -363,6 +391,7 @@ class DeepSeekHarnessAdapter:
                 before["instance"] != instance
                 or instance.get("bundle_sha256") != _digest(bundle)
                 or instance.get("install_bundle") != (not state["ready"])
+                or instance.get("upgrade_from_sha256") != state["upgrade"]
             ):
                 raise ValueError("Missing or mismatched frozen DeepSeek Harness instance")
             desired_tokens = theme_tokens(plan)
@@ -382,6 +411,7 @@ class DeepSeekHarnessAdapter:
                 final_tokens = merged_tokens
             else:
                 final_tokens = desired_tokens
+            validate_theme_tokens(final_tokens)
             palette = _json_bytes({"schema": 1, "tokens": final_tokens})
             patch = self._patch(state["profile"], state["home"], "apply")
             patched = patch["text"].encode()
@@ -394,12 +424,20 @@ class DeepSeekHarnessAdapter:
                     shutdown = self._prepare_write()
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     return AdapterResult(self.target, "skipped", False, False, str(error), requires_user_action=True)
+            if journal["install"]:
+                journal["archive"] = _ARCHIVE
             atomic_write_bytes(backup_dir / "harness-write.json", _json_bytes(journal))
             if journal["install"]:
                 archive = self.profile / _ARCHIVE
                 self._guard()
                 if _read(archive, optional=True) is not None or _read(self.profile / "package.json") != state["manifest"]:
                     raise ValueError("DeepSeek Harness registration changed before installation")
+                if state["upgrade"]:
+                    if self._legacy_digest(state["manifest"]) != state["upgrade"]:
+                        raise ValueError("Legacy Harness bundle changed before upgrade")
+                    changed = True
+                    self._manager("remove", DSH_BUNDLE)
+                    self._guard()
                 atomic_write_bytes(archive, bundle)
                 changed = True
                 self._manager("add", f"file:{archive.as_posix()}")
@@ -439,22 +477,16 @@ class DeepSeekHarnessAdapter:
                 or not isinstance(loaded_tokens, dict)
             ):
                 raise ValueError("DeepSeek Harness bundle or palette differs from the Plan")
+            validate_theme_tokens(loaded_tokens)
             if any(loaded_tokens.get(k) != v for k, v in tokens.items()):
                 raise ValueError("DeepSeek Harness bundle or palette differs from the Plan")
             if plan.has_color:
-                unexpected = set(loaded_tokens) - set(tokens) - set(DSH_TYPOGRAPHY_TOKENS)
-                if unexpected:
-                    raise ValueError("DeepSeek Harness bundle or palette differs from the Plan")
                 if state["mode"]["current"]["preference"] != "system":
                     raise ValueError("DeepSeek Harness desktop preference differs from the Plan")
         except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as error:
             return AdapterResult(self.target, "failed", False, False, str(error))
         overridden = plan.has_color and state["mode"]["overridden"]
-        verified_fields = (*tokens, DSH_INSTALL, *((DSH_MODE,) if plan.has_color else ()))
-        capabilities = field_capabilities(
-            self.target,
-            statuses={field: "verified" for field in verified_fields},
-        )
+        capabilities = plan_capabilities(self.target, plan, "verified")
         if overridden:
             capabilities[DSH_MODE] = "unsupported"
         generated = {**tokens, DSH_INSTALL: DSH_BUNDLE_VERSION}
@@ -484,7 +516,11 @@ class DeepSeekHarnessAdapter:
             journal = json.loads(_read(backup_dir / "harness-write.json"))
             palette_file = self.profile / "one-tone-theme.json"
             mode_file = self.profile / "cordis.patch.yml"
-            archive = self.profile / _ARCHIVE
+            archive_name = journal.get("archive", _LEGACY_ARCHIVE)
+            if archive_name not in (_ARCHIVE, _LEGACY_ARCHIVE):
+                raise ValueError("Unrecognized Harness archive")
+            archive = self.profile / archive_name
+            upgrade = before["instance"].get("upgrade_from_sha256")
             palette = _read(palette_file, optional=True)
             source = _read(mode_file, optional=True)
             home = _read(self.home / "cordis.patch.yml", optional=True)
@@ -497,7 +533,10 @@ class DeepSeekHarnessAdapter:
                 raise ValueError("DeepSeek Harness palette changed after Apply")
             if any(journal.values()):
                 self._prepare_write()
-            if journal["install"]:
+            legacy_archive = self.profile / _LEGACY_ARCHIVE
+            if upgrade and _digest(_read(legacy_archive)) != upgrade:
+                raise ValueError("Original Harness archive changed after upgrade")
+            if journal["install"] and not (upgrade and self._legacy_digest(self._registration()[0]) == upgrade):
                 recorded_archive = _read(archive, optional=True)
                 _, enabled, dependency, _ = self._registration()
                 if _digest(recorded_archive) not in {None, before["bundle_sha256"]} or (enabled and not dependency):
@@ -523,6 +562,15 @@ class DeepSeekHarnessAdapter:
                         raise ValueError("One-Tone bundle archive changed before removal")
                     archive.unlink()
                     changed = True
+                if upgrade:
+                    if _digest(_read(legacy_archive)) != upgrade:
+                        raise ValueError("Original Harness archive changed before restoration")
+                    self._manager("add", f"file:{legacy_archive.as_posix()}")
+                    changed = True
+            if upgrade:
+                manifest, enabled, dependency, _ = self._registration()
+                if not (enabled and dependency and self._legacy_digest(manifest) == upgrade):
+                    raise ValueError("Original Harness bundle restoration failed")
             if journal["mode"] and mode_now != mode_old:
                 self._guard()
                 if _read(mode_file, optional=True) != source:

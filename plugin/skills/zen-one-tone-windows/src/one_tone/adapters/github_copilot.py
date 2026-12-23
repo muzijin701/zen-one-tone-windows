@@ -28,9 +28,11 @@ from .base import (
     AdapterResult,
     close_windows_process,
     create_kernel32,
-    field_capabilities,
+    plan_capabilities,
     probe_windows_process,
+    read_managed_scope,
     verify_unredirected_path,
+    write_managed_scope,
 )
 
 if TYPE_CHECKING:
@@ -51,11 +53,6 @@ _COLOR_USER_SETTING_NAMES: tuple[str, ...] = (
 _FONT_USER_SETTING_NAMES: tuple[str, ...] = ("terminal.fontFamily",)
 _ALL_USER_SETTING_NAMES: tuple[str, ...] = (*_COLOR_USER_SETTING_NAMES, *_FONT_USER_SETTING_NAMES)
 _SCALE_STATE_KEYS: tuple[str, ...] = ("uiFontScale", "codeFontScale")
-_DEFAULT_APP_STATE: dict[str, Any] = {
-    "recentThemes": [],
-    "codeFontScale": 100,
-    "uiFontScale": 100,
-}
 
 __all__ = [
     "FIRST_PAINT_KEY",
@@ -445,6 +442,7 @@ def _upsert_app_state(
 
 
 class GitHubCopilotAdapter:
+    uses_managed_scope = True
     target = "github-copilot"
 
     def __init__(
@@ -565,10 +563,7 @@ class GitHubCopilotAdapter:
         matched_preset: str | None = None,
         preset_score: float | None = None,
     ) -> dict[str, Any]:
-        statuses = {
-            name: status if cap == "supported" else cap
-            for name, cap in field_capabilities(self.target).items()
-        }
+        statuses = plan_capabilities(self.target, plan, status)
         values = _generated_values(plan) if plan is not None else {}
         meta: dict[str, Any] = {
             "field_capabilities": statuses,
@@ -576,7 +571,7 @@ class GitHubCopilotAdapter:
             "field_inventory": inventory_report(self.target, statuses, values),
             "field_groups": inventory_groups(self.target, statuses, values),
             "target_instance": dict(target_instance) if target_instance is not None else self.target_instance(),
-            "preset_approximated": True,
+            "preset_approximated": plan is None or plan.has_color,
             "rendering_verification": "untested",
         }
         if matched_preset is not None:
@@ -769,7 +764,7 @@ class GitHubCopilotAdapter:
             }
             self._last_managed = managed_manifest
             if backup_dir is not None:
-                atomic_write_text(backup_dir / "github-copilot-managed.json", json.dumps(managed_manifest, sort_keys=True))
+                write_managed_scope(backup_dir / "github-copilot-managed.json", managed_manifest)
 
             with contextlib.closing(sqlite3.connect(str(resolved), isolation_level=None)) as conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -810,7 +805,7 @@ class GitHubCopilotAdapter:
                         if as_row["present"]:
                             as_payload = copy.deepcopy(as_row["parsed"])
                         else:
-                            as_payload = {"state": copy.deepcopy(_DEFAULT_APP_STATE), "version": THEME_SETTINGS_VERSION}
+                            as_payload = {"state": {}, "version": THEME_SETTINGS_VERSION}
                         if ui_scale is not None:
                             as_payload["state"]["uiFontScale"] = ui_scale
                         if code_scale is not None:
@@ -900,8 +895,13 @@ class GitHubCopilotAdapter:
                 mismatches.append(FIRST_PAINT_KEY)
             else:
                 fp = fp_row["parsed"]
-                allowed_colors = (_first_paint_rgba(preset.light_bg), _first_paint_rgba(preset.dark_bg))
-                if fp.get("mode") != "system" or fp.get("tone") not in {"light", "dark"} or fp.get("color") not in allowed_colors:
+                tone, color = fp.get("tone"), fp.get("color")
+                expected_bg = preset.light_bg if tone == "light" else preset.dark_bg
+                if (
+                    fp.get("mode") != "system" or tone not in ("light", "dark")
+                    or not isinstance(color, list) or not all(_is_strict_int(c) for c in color)
+                    or color != _first_paint_rgba(expected_bg)
+                ):
                     mismatches.append(FIRST_PAINT_KEY)
 
         if mono_font is not None:
@@ -1139,6 +1139,22 @@ class GitHubCopilotAdapter:
         if state.get("schema") in _LEGACY_SCHEMAS:
             return self._rollback_legacy(state, frozen_path)
 
+        try:
+            managed = read_managed_scope(backup_dir / "github-copilot-managed.json", metadata) or self._last_managed
+            if (
+                not managed or type(managed.get("first_paint")) is not bool
+                or not isinstance(managed.get("user_settings"), list)
+                or not isinstance(managed.get("scale_keys"), list)
+                or not all(k in _ALL_USER_SETTING_NAMES and k in state["user_settings"] for k in managed["user_settings"])
+                or not all(k in _SCALE_STATE_KEYS for k in managed["scale_keys"])
+            ):
+                raise ValueError("Invalid or missing GitHub Copilot rollback scope")
+            restore_user_keys = managed["user_settings"]
+            restore_scale_keys = managed["scale_keys"]
+            restore_first_paint = managed["first_paint"]
+        except (OSError, ValueError) as error:
+            return self._fail(str(error))
+
         ok_load, _, _, cur_user, cur_app, load_err = _read_and_validate_db(frozen_path)
         if not ok_load:
             return self._fail(f"GitHub Copilot rollback aborted (data.db invalid): {load_err}")
@@ -1150,30 +1166,6 @@ class GitHubCopilotAdapter:
             ok_load, _, _, cur_user, cur_app, load_err = _read_and_validate_db(frozen_path)
             if not ok_load:
                 return self._fail(f"GitHub Copilot rollback aborted (data.db invalid after shutdown): {load_err}")
-
-        managed_manifest: dict[str, Any] | None = None
-        managed_path = backup_dir / "github-copilot-managed.json"
-        if managed_path.is_file():
-            try:
-                loaded = json.loads(managed_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    managed_manifest = loaded
-            except (OSError, json.JSONDecodeError):
-                managed_manifest = None
-        elif self._last_managed is not None:
-            managed_manifest = dict(self._last_managed)
-
-        restore_user_keys = (
-            [str(k) for k in managed_manifest.get("user_settings", []) if str(k) in _ALL_USER_SETTING_NAMES]
-            if managed_manifest is not None
-            else list(_ALL_USER_SETTING_NAMES)
-        )
-        restore_scale_keys = (
-            [str(k) for k in managed_manifest.get("scale_keys", []) if str(k) in _SCALE_STATE_KEYS]
-            if managed_manifest is not None
-            else list(_SCALE_STATE_KEYS)
-        )
-        restore_first_paint = bool(managed_manifest.get("first_paint", True)) if managed_manifest is not None else True
 
         committed = False
         try:
@@ -1208,24 +1200,28 @@ class GitHubCopilotAdapter:
                             _restore_user_setting(conn, name, saved_user[name])
 
                     if restore_scale_keys:
-                        if saved_app_state.get("present"):
-                            if cur_app_tx[THEME_APP_STATE_KEY]["present"]:
-                                restored_as = copy.deepcopy(cur_app_tx[THEME_APP_STATE_KEY]["parsed"])
+                        current = cur_app_tx[THEME_APP_STATE_KEY]
+                        if current["present"]:
+                            restored_as = copy.deepcopy(current["parsed"])
+                        elif saved_app_state.get("present"):
+                            restored_as = json.loads(saved_app_state["raw_value"])
+                        else:
+                            restored_as = {"state": {}, "version": THEME_SETTINGS_VERSION}
+                        as_fields = saved_app_state.get("managed_fields") or {}
+                        for key in restore_scale_keys:
+                            fstate = as_fields.get(key)
+                            if isinstance(fstate, dict) and fstate.get("present"):
+                                restored_as["state"][key] = copy.deepcopy(fstate["value"])
                             else:
-                                restored_as = json.loads(saved_app_state["raw_value"])
-                            as_fields = saved_app_state.get("managed_fields") or {}
-                            for key in restore_scale_keys:
-                                fstate = as_fields.get(key)
-                                if isinstance(fstate, dict) and fstate.get("present"):
-                                    restored_as["state"][key] = copy.deepcopy(fstate["value"])
-                                else:
-                                    restored_as["state"].pop(key, None)
+                                restored_as["state"].pop(key, None)
+                        keep_row = saved_app_state.get("present") or bool(restored_as["state"]) or bool(
+                            restored_as.keys() - {"state", "version"}
+                        )
+                        if keep_row:
                             _upsert_app_state(
-                                conn,
-                                has_updated_at=has_updated_at,
-                                key=THEME_APP_STATE_KEY,
+                                conn, has_updated_at=has_updated_at, key=THEME_APP_STATE_KEY,
                                 raw_value=json.dumps(restored_as, ensure_ascii=False, separators=(",", ":")),
-                                updated_at=saved_app_state.get("updated_at"),
+                                updated_at=saved_app_state.get("updated_at") or current["updated_at"],
                             )
                         else:
                             conn.execute("DELETE FROM app_state WHERE key = ?", (THEME_APP_STATE_KEY,))
@@ -1262,19 +1258,10 @@ class GitHubCopilotAdapter:
                     else:
                         restored_ok = restored_ok and not act["present"]
                 if restore_scale_keys:
-                    if saved_app_state.get("present"):
-                        restored_ok = restored_ok and v_app[THEME_APP_STATE_KEY]["present"]
-                        if restored_ok:
-                            st = v_app[THEME_APP_STATE_KEY]["parsed"]["state"]
-                            as_fields = saved_app_state.get("managed_fields") or {}
-                            for key in restore_scale_keys:
-                                fstate = as_fields.get(key)
-                                if isinstance(fstate, dict) and fstate.get("present"):
-                                    restored_ok = restored_ok and st.get(key) == fstate["value"]
-                                else:
-                                    restored_ok = restored_ok and key not in st
-                    else:
-                        restored_ok = restored_ok and not v_app[THEME_APP_STATE_KEY]["present"]
+                    row = v_app[THEME_APP_STATE_KEY]
+                    restored_ok = restored_ok and (
+                        row["present"] and row["parsed"] == restored_as if keep_row else not row["present"]
+                    )
                 if restore_first_paint:
                     if saved_fp.get("present"):
                         restored_ok = restored_ok and v_app[FIRST_PAINT_KEY]["present"] and v_app[FIRST_PAINT_KEY]["raw_value"] == saved_fp["raw_value"]

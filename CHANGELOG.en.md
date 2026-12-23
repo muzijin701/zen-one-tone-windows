@@ -6,7 +6,7 @@
 
 ### Breaking changes
 
-- `preview` and `sync` now use symmetric named options (such as `--seed-color '#008000'`, `--sans-font`, `--mono-font`) instead of a positional seed color argument. Upgrading to appearance policy `2026-12-23.v24` retires older Plans; run `preview` again before applying, while existing Transaction Rollbacks remain independent.
+- `preview` and `sync` now use symmetric named options (such as `--seed-color '#008000'`, `--sans-font`, `--mono-font`) instead of a positional seed color argument. Upgrading to appearance policy `2026-12-23.v25` retires older Plans; run `preview` again before applying, while existing Transaction Rollbacks remain independent.
 - Removed `cursor` special-casing and dropped legacy GitHub Copilot v1.6.0 (`theme-settings-v2`) support in favor of v1.8.0+ (`user_settings` + `theme-app-state-v1`).
 - Chrome now performs local-only writes and never mutates cloud sync toggles (`sync.*`); `verify` reports caveats when `account_values` cloud overrides exist. Existing snapshots that touched legacy sync keys still roll back cleanly.
 
@@ -18,6 +18,8 @@
 
 ### Improvements and fixes
 
+- Display scaling checks the monitors selected during Preview. High contrast still allows scaling-only requests. Terminal font rollback and Copilot scaling rollback preserve unrelated edits. Missing or damaged recovery manifests stop Rollback. (#23 @muzijin701)
+- Harness now loads font and color tokens together. Apply can upgrade a verified `0.1.0` theme bundle to `0.2.0` and Rollback restores the prior bundle. (#23 @muzijin701)
 - Rebuilt the dual-mode palette engine as a pure-OKLCH visibly tinted tonal ramp (`oklch-tonal-ramp-v4-tinted`), preserving unmistakable Light/Dark surface identity and natural chroma, gently lifting dark accents without turning neon, removing legacy HLS cool-blue text tinting, keeping green `success` hues free of cyan/teal drift, and accelerating generation via binary search.
 - Fixed Windows Terminal MSIX (`WindowsApps\wt.EXE`) version discovery, GitHub Copilot `COPILOT_HOME` Scoop junction canonicalization, and DeepSeek Harness `0.3.0-rc.4` bundle engine compatibility.
 - GitHub Copilot desktop now always selects and applies the closest built-in dual-mode preset automatically (`partial`); `scripts/run_one_tone.py` outputs compact JSON by default (`--verbose` for full metadata).

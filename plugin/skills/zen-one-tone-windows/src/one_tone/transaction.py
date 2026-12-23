@@ -289,6 +289,13 @@ def _with_field_evidence(result: AdapterResult) -> AdapterResult:
     return replace(result, metadata=metadata)
 
 
+def detect_target(adapter: ThemeAdapter, *, has_color: bool) -> AdapterResult:
+    detect = getattr(adapter, "detect_for_request", None)
+    if callable(detect):
+        return detect(has_color=has_color)
+    return adapter.detect()
+
+
 def apply_plan(
     plan: Plan,
     adapters: Mapping[str, ThemeAdapter],
@@ -317,7 +324,7 @@ def apply_plan(
             continue
         adapter = adapters.get(target, UnsupportedAdapter(target))
         target_backup = store.backup_path_for(record.id, target)
-        detected = adapter.detect()
+        detected = detect_target(adapter, has_color=plan.has_color)
         store.append_operation(record, target, "detect", detected)
         if detected.status == "skipped":
             partial = True
@@ -331,6 +338,8 @@ def apply_plan(
             continue
 
         snapshot = adapter.snapshot(target_backup)
+        if getattr(adapter, "uses_managed_scope", False):
+            snapshot = replace(snapshot, metadata={**snapshot.metadata, "managed_scope_required": True})
         store.append_operation(record, target, "snapshot", snapshot)
         if snapshot.status == "partial":
             partial = True

@@ -360,3 +360,14 @@ def test_plan_validates_frozen_github_copilot_target_instance(tmp_path):
         (tmp_path / f"plan-copilot-bad-{suffix}.json").write_text(json.dumps(payload), encoding="utf-8")
         with pytest.raises(PlanIntegrityError):
             load_plan(f"plan-copilot-bad-{suffix}", tmp_path)
+
+
+def test_pre_scope_plan_requires_new_preview_even_with_valid_hash(tmp_path):
+    plan = create_plan(None, ["windows"], typography={"windows_text_scale": 125})
+    path = save_plan(plan, tmp_path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["appearance_policy"]["revision"] = "2026-12-23.v24"
+    payload["hash"] = compute_plan_hash(payload)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(PlanIntegrityError, match="appearance policy"):
+        load_plan(plan.id, tmp_path)

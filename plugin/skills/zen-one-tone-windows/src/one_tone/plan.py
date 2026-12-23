@@ -26,12 +26,12 @@ from .storage import atomic_write_text, validate_safe_component
 from .typography import normalize_typography
 
 APPEARANCE_POLICY = {
-    "revision": "2026-12-23.v24",
+    "revision": "2026-12-23.v25",
     "palette_algorithm": "oklch-tonal-ramp-v4-tinted",
     "windows.EnableTransparency": 0,
     "windows.taskbar_custom_mode": "shell_dark_preserve_app_mode",
     "windows.single_value_surfaces": "mode_independent_seed_derived_with_idesktopwallpaper",
-    "windows.scaling": "non_admin_text_scale_and_per_monitor_dpi",
+    "windows.scaling": "non_admin_text_scale_and_frozen_display_ids",
     "antigravity.hub_surface": "mode_independent_seed_derived",
     "terminal": "system-following paired themes and schemes; solid profiles and unfocused appearances; adaptive PSReadLine colors",
     "chatgpt-app.appearanceTheme": "system",
@@ -39,7 +39,7 @@ APPEARANCE_POLICY = {
     "matlab.contrast_guard": "body>=7.0;syntax>=4.5-across-surface-and-highlights",
     "chrome": "native_preferences_local_only_no_sync_toggle_mutation",
     "github-copilot": "v1_8_user_settings_closest_preset_always_and_typography",
-    "deepseek-harness": "desktop_profile_system_mode_dual_token_bundle_managed_shutdown",
+    "deepseek-harness": "desktop_profile_dual_token_bundle_0.2.0_verified_upgrade",
     "typography": "decoupled_optional_fields_and_non_admin_scaling",
     "live_process_shutdown": "graceful_3s_then_force_no_relaunch",
     "fonts": "manage_requested_dimensions_preserve_unspecified",

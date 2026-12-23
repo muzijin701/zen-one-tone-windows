@@ -11,7 +11,7 @@ from ..inventory import inventory_groups, inventory_report
 from ..palette import mode_independent_surface
 from ..plan import Plan
 from ..storage import atomic_write_bytes, atomic_write_text
-from .base import AdapterResult, field_capabilities
+from .base import AdapterResult, plan_capabilities, read_managed_scope, write_managed_scope
 
 try:
     import winreg
@@ -131,6 +131,7 @@ def _is_valid_storage_payload(payload: dict[str, Any]) -> bool:
 
 
 class AntigravityAdapter:
+    uses_managed_scope = True
     target = "antigravity"
 
     def __init__(
@@ -174,10 +175,7 @@ class AntigravityAdapter:
         }
 
     def _metadata(self, plan: Plan | None = None, status: str = "supported") -> dict[str, Any]:
-        statuses = {
-            name: status if capability == "supported" else capability
-            for name, capability in field_capabilities(self.target).items()
-        }
+        statuses = plan_capabilities(self.target, plan, status)
         values = _generated_values(plan) if plan else {}
         return {
             "field_capabilities": statuses,
@@ -324,7 +322,7 @@ class AntigravityAdapter:
             managed = {"color": want_color, "font_size": want_font_size, "typeface": want_typeface}
             self._last_managed = managed
             if backup_dir is not None:
-                atomic_write_text(backup_dir / "antigravity-managed.json", json.dumps(managed, sort_keys=True))
+                write_managed_scope(backup_dir / "antigravity-managed.json", managed)
 
             if touched_config:
                 self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -384,7 +382,7 @@ class AntigravityAdapter:
         if want_font_size:
             expected_size = int(plan.typography["ui_font_size"])
             verified = verified and isinstance(user_settings, dict) and user_settings.get("fontSize") == expected_size
-            verified = verified and str(storage_payload.get("jetski.fontSize")) == str(expected_size)
+            verified = verified and storage_payload.get("jetski.fontSize") == str(expected_size)
         if want_typeface:
             verified = verified and storage_payload.get("jetski.typeface") == str(plan.typography["antigravity_font"])
         unsupported_sans = bool(plan.typography.get("sans_font") and not want_typeface)
@@ -406,12 +404,9 @@ class AntigravityAdapter:
         try:
             state = json.loads(state_path.read_text(encoding="utf-8"))
             managed_path = backup_dir / "antigravity-managed.json"
-            if managed_path.is_file():
-                managed = json.loads(managed_path.read_text(encoding="utf-8"))
-            elif self._last_managed is not None:
-                managed = dict(self._last_managed)
-            else:
-                managed = {"color": True, "font_size": False, "typeface": False}
+            managed = read_managed_scope(managed_path, metadata)
+            if managed is None:
+                managed = self._last_managed or {"color": True, "font_size": False, "typeface": False}
             restore_color = bool(managed.get("color", False))
             restore_font_size = bool(managed.get("font_size", False))
             restore_typeface = bool(managed.get("typeface", False))
@@ -563,5 +558,5 @@ class AntigravityAdapter:
                 "Antigravity config and storage restored" if restored else "Antigravity restore verification failed",
                 version=ANTIGRAVITY_CONFIG_SCHEMA_V1,
             )
-        except (OSError, json.JSONDecodeError) as error:
+        except (OSError, ValueError) as error:
             return AdapterResult(self.target, "failed", False, False, f"Antigravity rollback failed: {error}", version=ANTIGRAVITY_CONFIG_SCHEMA_V1)

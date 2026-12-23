@@ -23,7 +23,8 @@ from ..palette import (
 )
 from ..plan import Plan
 from ..storage import BYTES_MARKER, atomic_write_bytes, atomic_write_text, json_safe
-from .base import AdapterResult
+from ..typography import VALID_DISPLAY_SCALES as _DPI_SCALE_TABLE
+from .base import AdapterResult, read_managed_scope, write_managed_scope
 
 try:
     import winreg
@@ -498,9 +499,6 @@ class _DesktopWallpaperCOM:
         return hr >= 0
 
 
-_DPI_SCALE_TABLE: tuple[int, ...] = (100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500)
-
-
 class _LUID(ctypes.Structure):
     _fields_ = [("LowPart", ctypes.c_uint32), ("HighPart", ctypes.c_int32)]
 
@@ -584,7 +582,9 @@ def _query_active_display_paths() -> list[tuple[Any, Any]]:
         tname.header.size = ctypes.sizeof(tname)
         tname.header.adapterId = path.targetInfo.adapterId
         tname.header.id = path.targetInfo.id
-        user32.DisplayConfigGetDeviceInfo(ctypes.byref(tname))
+        if user32.DisplayConfigGetDeviceInfo(ctypes.byref(tname)) != 0 or not tname.monitorDevicePath.strip():
+            # An enumeration index cannot identify the same display across hotplug events.
+            return []
         result.append((path, tname))
     return result
 
@@ -602,13 +602,13 @@ class WindowsDesktopBackend:
             dpi.header.adapterId = path.sourceInfo.adapterId
             dpi.header.id = path.sourceInfo.id
             if user32.DisplayConfigGetDeviceInfo(ctypes.byref(dpi)) != 0:
-                continue
+                return []
             rec_idx = abs(dpi.minScaleRel)
             cur_idx = rec_idx + dpi.curScaleRel
             max_idx = min(len(_DPI_SCALE_TABLE) - 1, rec_idx + dpi.maxScaleRel)
             if not (0 <= cur_idx < len(_DPI_SCALE_TABLE)) or not (0 <= rec_idx < len(_DPI_SCALE_TABLE)):
-                continue
-            device_id = tname.monitorDevicePath.strip() or f"source-{path.sourceInfo.id}-{idx}"
+                return []
+            device_id = tname.monitorDevicePath.strip()
             name = tname.monitorFriendlyDeviceName.strip() or f"Display-{idx + 1}"
             displays.append({
                 "id": device_id,
@@ -623,8 +623,8 @@ class WindowsDesktopBackend:
         if not hasattr(ctypes, "windll"):
             return False
         user32 = ctypes.windll.user32
-        for idx, (path, tname) in enumerate(_query_active_display_paths()):
-            device_id = tname.monitorDevicePath.strip() or f"source-{path.sourceInfo.id}-{idx}"
+        for path, tname in _query_active_display_paths():
+            device_id = tname.monitorDevicePath.strip()
             if device_id != display_id:
                 continue
             dpi = _DISPLAYCONFIG_SOURCE_DPI_SCALE_GET()
@@ -913,11 +913,25 @@ def _resolve_display_scale_targets(
         ]
         if not matches:
             return {}, f"Windows display {selector!r} not found among active displays"
-        for disp in matches:
-            if int(scale) not in disp.get("allowed_scales", []):
-                return {}, f"Display {disp['name']!r} does not allow {scale}% scaling (allowed: {disp.get('allowed_scales')})"
-            resolved[str(disp["id"])] = int(scale)
+        if len(matches) != 1:
+            return {}, f"Ambiguous Windows display {selector!r}; use a unique display ID"
+        disp = matches[0]
+        if int(scale) not in disp.get("allowed_scales", []):
+            return {}, f"Display {disp['name']!r} does not allow {scale}% scaling (allowed: {disp.get('allowed_scales')})"
+        resolved[str(disp["id"])] = int(scale)
     return resolved, None
+
+
+def _planned_display_scales(plan: Plan, live: list[dict[str, Any]]) -> tuple[dict[str, int], str | None]:
+    requested = plan.typography["display_scales"]
+    frozen = plan.target_instances.get("windows", {}).get("displays", [])
+    expected, error = _resolve_display_scale_targets(requested, frozen)
+    if error:
+        return {}, f"{error}. Run Preview again"
+    actual, error = _resolve_display_scale_targets(requested, live)
+    if error or actual != expected or len({d["id"] for d in live}) != len(live):
+        return {}, error or "Windows display selection changed. Run Preview again"
+    return expected, None
 
 
 def _field_metadata(
@@ -937,6 +951,7 @@ def _field_metadata(
 
 
 class WindowsAdapter:
+    uses_managed_scope = True
     target = "windows"
 
     def __init__(
@@ -954,6 +969,8 @@ class WindowsAdapter:
         self._last_managed: dict[str, Any] | None = None
 
     def target_instance(self) -> dict[str, Any]:
+        if self._instance == {"status": "skipped"}:
+            self.detect()
         return dict(self._instance)
 
     def _auto_colorization_active(self) -> bool:
@@ -1002,6 +1019,9 @@ class WindowsAdapter:
         return True
 
     def detect(self) -> AdapterResult:
+        return self.detect_for_request(has_color=True)
+
+    def detect_for_request(self, *, has_color: bool) -> AdapterResult:
         detected = detect_windows_version(self.registry)
         if detected is None:
             return AdapterResult(self.target, "skipped", False, False, "Windows 10 22H2+ or Windows 11 22H2+ not detected")
@@ -1022,11 +1042,11 @@ class WindowsAdapter:
             "high_contrast_evidence": "SystemParametersInfoW(SPI_GETHIGHCONTRAST)",
             "displays": displays,
         }
-        self._instance = {"status": "ok" if high_contrast is False else "skipped", **metadata, "windows_build": build}
-        if high_contrast is not False:
+        self._instance = {"status": "ok" if not has_color or high_contrast is False else "skipped", **metadata, "windows_build": build}
+        if has_color and high_contrast is not False:
             return AdapterResult(self.target, "skipped", False, False,
                                  "High contrast is active or could not be determined; system appearance preserved", metadata=metadata)
-        if self._auto_colorization_active():
+        if has_color and self._auto_colorization_active():
             return AdapterResult(
                 self.target,
                 "partial",
@@ -1098,7 +1118,7 @@ class WindowsAdapter:
             if requested_displays:
                 get_displays = getattr(self.desktop, "get_display_scales", None)
                 displays = get_displays() if callable(get_displays) else []
-                resolved_display_targets, disp_err = _resolve_display_scale_targets(requested_displays, displays)
+                resolved_display_targets, disp_err = _planned_display_scales(plan, displays)
                 if disp_err is not None:
                     return AdapterResult(self.target, "failed", False, False, disp_err, metadata={"aborted_before_write": True})
                 if backup_dir is None:
@@ -1156,7 +1176,7 @@ class WindowsAdapter:
             }
             self._last_managed = managed
             if backup_dir is not None:
-                atomic_write_text(backup_dir / "windows-managed.json", json.dumps(managed, sort_keys=True))
+                write_managed_scope(backup_dir / "windows-managed.json", managed)
 
             generated: dict[str, Any] = {}
             if want_color and plan.seed_color is not None:
@@ -1240,7 +1260,7 @@ class WindowsAdapter:
         if requested_displays:
             get_displays = getattr(self.desktop, "get_display_scales", None)
             displays = get_displays() if callable(get_displays) else []
-            resolved_targets, disp_err = _resolve_display_scale_targets(requested_displays, displays)
+            resolved_targets, disp_err = _planned_display_scales(plan, displays)
             if disp_err is not None:
                 display_ok = False
             else:
@@ -1277,12 +1297,9 @@ class WindowsAdapter:
         try:
             state = json.loads((backup_dir / "windows.json").read_text(encoding="utf-8"))
             managed_path = backup_dir / "windows-managed.json"
-            if managed_path.is_file():
-                managed = json.loads(managed_path.read_text(encoding="utf-8"))
-            elif self._last_managed is not None:
-                managed = dict(self._last_managed)
-            else:
-                managed = {"color": True, "text_scale": False, "display_scales": []}
+            managed = read_managed_scope(managed_path, metadata)
+            if managed is None:
+                managed = self._last_managed or {"color": True, "text_scale": False, "display_scales": []}
             restore_color = bool(managed.get("color", True))
             restore_text_scale = bool(managed.get("text_scale", False))
             restore_display_ids = [str(item) for item in managed.get("display_scales", [])]
@@ -1363,5 +1380,5 @@ class WindowsAdapter:
             if restore_color or restore_text_scale:
                 self.desktop.refresh_theme()
             return AdapterResult(self.target, "ok" if restored else "failed", True, restored, "Windows settings restored" if restored else "Windows restore verification failed", version=self._version)
-        except (OSError, KeyError, json.JSONDecodeError) as error:
+        except (OSError, KeyError, ValueError) as error:
             return AdapterResult(self.target, "failed", False, False, f"Windows rollback failed: {error}")

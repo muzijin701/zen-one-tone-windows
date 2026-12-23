@@ -14,7 +14,9 @@ from ..plan import Plan
 from ..field_mappings import TERMINAL_APPEARANCE_FIELDS, terminal_capabilities, terminal_palette_key, terminal_scheme_colors
 from ..storage import atomic_write_text, loads_jsonc, patch_jsonc_object
 from ..typography import px_to_pt_terminal
-from .base import AdapterResult, field_capabilities, win32_file_version
+from .base import (
+    AdapterResult, plan_capabilities, read_managed_scope, win32_file_version, write_managed_scope,
+)
 
 _SCHEME_NAME = "One Tone"
 _THEME_NAME = "One Tone"
@@ -268,6 +270,7 @@ def _generated_values(plan: Plan) -> dict[str, Any]:
 
 
 class TerminalAdapter:
+    uses_managed_scope = True
     target = "terminal"
 
     def __init__(
@@ -280,6 +283,7 @@ class TerminalAdapter:
         terminal_executable: Path | None = None,
     ) -> None:
         self.settings_path = settings_path
+        self._last_managed: dict[str, Any] | None = None
         self._profile_index: int | None = None
         self._resolution_message = ""
         self._target_instance = dict(target_instance or {})
@@ -433,12 +437,12 @@ class TerminalAdapter:
 
     def _metadata(self, status: str = "supported", plan: Plan | None = None, native_status: str | None = None, stage: str = "supported") -> dict[str, Any]:
         self._discover_native_correction()
-        capabilities = field_capabilities(self.target, statuses={
-            **{name: stage if capability == "supported" else capability for name, capability in field_capabilities(self.target).items()},
-            **{name: stage if capability == "supported" else capability for name, capability in self._appearance_capabilities().items()},
-            **self._shell_capabilities(status),
-            _NATIVE_FIELD: native_status or self._native_info["status"],
-        })
+        capabilities = plan_capabilities(self.target, plan, stage)
+        if plan is None or plan.has_color:
+            capabilities.update({name: stage if cap == "supported" else cap
+                                 for name, cap in self._appearance_capabilities().items()})
+            capabilities.update(self._shell_capabilities(status))
+            capabilities[_NATIVE_FIELD] = native_status or self._native_info["status"]
         metadata = {
             "field_capabilities": capabilities,
             "target_instance": self.target_instance(),
@@ -453,7 +457,7 @@ class TerminalAdapter:
         if plan is not None:
             metadata["generated_values"] = {name: value for name, value in _generated_values(plan).items()
                                             if capabilities.get(name) not in {"unsupported", "not-applicable"}}
-            if self._native_info["status"] == "supported":
+            if plan.has_color and self._native_info["status"] == "supported":
                 metadata["generated_values"][_NATIVE_FIELD] = "always"
         return metadata
 
@@ -552,6 +556,12 @@ class TerminalAdapter:
             return AdapterResult(self.target, "failed", False, False, f"Terminal snapshot failed: {error}")
 
     def apply(self, plan: Plan) -> AdapterResult:
+        return self._apply_impl(plan, None)
+
+    def apply_with_backup(self, plan: Plan, backup_dir: Path) -> AdapterResult:
+        return self._apply_impl(plan, backup_dir)
+
+    def _apply_impl(self, plan: Plan, backup_dir: Path | None) -> AdapterResult:
         try:
             raw_text = self.settings_path.read_text(encoding="utf-8")
             settings = loads_jsonc(raw_text)
@@ -636,7 +646,16 @@ class TerminalAdapter:
                 raw_text,
                 top_updates,
                 expected_dict=settings,
+                recursive=True,
             )
+            managed = {
+                "color": plan.has_color,
+                "font_keys": [key for key, request in (("face", "mono_font"), ("size", "code_font_size"))
+                              if request in plan.typography],
+            }
+            if backup_dir is not None:
+                write_managed_scope(backup_dir / "terminal-managed.json", managed)
+            self._last_managed = managed
             atomic_write_text(self.settings_path, patched)
             if plan.has_color:
                 self._discover_shell()
@@ -757,11 +776,46 @@ class TerminalAdapter:
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
             return AdapterResult(self.target, "failed", False, False, f"Terminal verify failed: {error}")
 
+    def _restore_font(self, backup: Path, keys: list[str]) -> AdapterResult:
+        if not keys or any(key not in ("face", "size") for key in keys):
+            raise ValueError("Invalid Terminal font scope")
+        original = loads_jsonc(backup.read_text(encoding="utf-8"))["profiles"]
+        raw = self.settings_path.read_text(encoding="utf-8")
+        current = loads_jsonc(raw)
+        profiles = current.setdefault("profiles", {})
+        defaults = profiles.setdefault("defaults", {})
+        font = defaults.setdefault("font", {})
+        saved = original.get("defaults", {})
+        saved_font = saved.get("font") or {}
+        if not isinstance(font, dict) or not isinstance(saved_font, dict):
+            raise ValueError("Invalid Terminal font object")
+        for key in keys:
+            if key in saved_font:
+                font[key] = saved_font[key]
+            else:
+                font.pop(key, None)
+        if not font:
+            if "font" not in saved:
+                defaults.pop("font")
+            else:
+                defaults["font"] = saved["font"]
+        if not defaults and "defaults" not in original:
+            profiles.pop("defaults")
+        patched = patch_jsonc_object(raw, {"profiles": profiles}, expected_dict=current, recursive=True)
+        if patched != raw:
+            atomic_write_text(self.settings_path, patched)
+        restored = loads_jsonc(self.settings_path.read_text(encoding="utf-8")) == current
+        return AdapterResult(self.target, "ok" if restored else "failed", patched != raw, restored,
+                             "Terminal font restored" if restored else "Terminal font restoration failed")
+
     def rollback(self, backup_dir: Path, metadata: Mapping[str, Any] | None = None) -> AdapterResult:
         backup = backup_dir / "terminal-settings.json"
         if not backup.is_file():
             return AdapterResult(self.target, "failed", False, False, "Terminal backup not found")
         try:
+            managed = read_managed_scope(backup_dir / "terminal-managed.json", metadata) or self._last_managed
+            if managed is not None and not managed["color"]:
+                return self._restore_font(backup, managed["font_keys"])
             with backup.open("r", encoding="utf-8", newline="") as handle:
                 atomic_write_text(self.settings_path, handle.read(), newline="")
             profile_state_path = backup_dir / "powershell-profile-state.json"
@@ -793,5 +847,5 @@ class TerminalAdapter:
                 else:
                     restored = restored and not self._profile_path.exists()
             return AdapterResult(self.target, "ok" if restored else "failed", True, restored, "Terminal settings restored")
-        except (OSError, ValueError, json.JSONDecodeError) as error:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             return AdapterResult(self.target, "failed", False, False, f"Terminal rollback failed: {error}")

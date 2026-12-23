@@ -74,7 +74,8 @@ python .\scripts\run_one_tone.py rollback --latest
 
 - **写入前受管关闭**：`chrome`、`matlab`、`github-copilot`、`deepseek-harness` 在写入或回滚前会温和关闭（3 秒超时后强杀，不自动重开），提醒用户先保存工作并手动重开。
 - **Chrome 云同步边界**：无论改配色还是改字体，均**绝不修改** Chrome 任何云端同步开关；若 `Verify` 报告 `account_values` 云端覆盖提示，如实告知用户。
-- **Windows 免管理员边界**：不修改 `HKLM` 系统字体注册表，仅管理免管理员的辅助功能文本缩放（`TextScaleFactor`）与活动显示器实时 DPI 缩放。
+- **Windows 免管理员边界**：不修改 `HKLM` 系统字体注册表，仅管理免管理员的辅助功能文本缩放（`TextScaleFactor`）与活动显示器实时 DPI 缩放。显示器重名时使用唯一 ID，所选屏幕变化后重新预览。
+- **Harness 组件升级**：若 Preview 报告升级，说明将通过宿主插件管理器把校验通过的 `0.1.0` 组件升级至 `0.2.0`，保留旧归档供回滚。
 - **配置验证 vs 视觉验收**：配置匹配（`verified`）不等于真实桌面渲染验收（`rendering_verification = untested`）。
 
 ## 按需查阅参考

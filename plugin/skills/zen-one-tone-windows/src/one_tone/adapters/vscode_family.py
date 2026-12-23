@@ -13,7 +13,7 @@ from ..field_mappings import vscode_capabilities, vscode_diff_backgrounds, vscod
 from ..palette import readable_color_on
 from ..plan import Plan
 from ..storage import atomic_write_bytes, atomic_write_text, loads_jsonc, patch_jsonc_object
-from .base import AdapterResult, field_capabilities
+from .base import AdapterResult, field_capabilities, plan_capabilities, read_managed_scope, write_managed_scope
 
 _MANAGED_SETTINGS_KEYS = (
     "workbench.colorTheme",
@@ -182,6 +182,8 @@ def build_vsix(plan: Plan, output_path: Path, spec: EditorSpec) -> Path:
 
 
 class VSCodeFamilyAdapter:
+    uses_managed_scope = True
+
     def __init__(
         self,
         spec: EditorSpec,
@@ -739,7 +741,7 @@ class VSCodeFamilyAdapter:
             managed = {"color": plan.has_color, "typography_keys": sorted(typo_updates.keys())}
             self._last_managed = managed
             if backup_dir is not None:
-                atomic_write_text(backup_dir / f"{self.target}-managed.json", json.dumps(managed, sort_keys=True))
+                write_managed_scope(backup_dir / f"{self.target}-managed.json", managed)
             active_mode = self.app_mode or plan.mode
             if not plan.has_color:
                 self._apply_theme_settings_to(
@@ -764,7 +766,7 @@ class VSCodeFamilyAdapter:
                     False,
                     f"{self.target} typography settings updated",
                     metadata={
-                        "field_capabilities": self._field_capabilities("applied"),
+                        "field_capabilities": plan_capabilities(self.target, plan, "applied"),
                         "generated_values": dict(typo_updates),
                         "target_instance": self.target_instance(),
                     },
@@ -831,7 +833,7 @@ class VSCodeFamilyAdapter:
             return AdapterResult(
                 self.target, status, True, False, f"{self.target} VSIX installed and theme selected.{cli_warning}",
                 metadata={
-                    "field_capabilities": self._field_capabilities("applied"),
+                    "field_capabilities": plan_capabilities(self.target, plan, "applied"),
                     "generated_values": generated,
                     "theme_registration": "applied",
                     "theme_activation": "applied",
@@ -901,7 +903,7 @@ class VSCodeFamilyAdapter:
                     True,
                     f"{self.target} typography settings verified",
                     metadata={
-                        "field_capabilities": self._field_capabilities("verified"),
+                        "field_capabilities": plan_capabilities(self.target, plan, "verified"),
                         "generated_values": dict(typo_updates),
                     },
                 )
@@ -924,7 +926,7 @@ class VSCodeFamilyAdapter:
                 True,
                 message,
                 metadata={
-                    "field_capabilities": self._field_capabilities("verified"),
+                    "field_capabilities": plan_capabilities(self.target, plan, "verified"),
                     "generated_values": generated,
                     "theme_registration": "verified",
                     "theme_activation": "verified",
@@ -938,12 +940,12 @@ class VSCodeFamilyAdapter:
     def rollback(self, backup_dir: Path, metadata: Mapping[str, Any] | None = None) -> AdapterResult:
         state_path = backup_dir / f"{self.target}-settings-state.json"
         managed_path = backup_dir / f"{self.target}-managed.json"
-        if managed_path.is_file():
-            managed = json.loads(managed_path.read_text(encoding="utf-8"))
-        elif getattr(self, "_last_managed", None) is not None:
-            managed = dict(self._last_managed)
-        else:
-            managed = {"color": True, "typography_keys": []}
+        try:
+            managed = read_managed_scope(managed_path, metadata)
+        except (OSError, ValueError) as error:
+            return AdapterResult(self.target, "failed", False, False, str(error))
+        if managed is None:
+            managed = getattr(self, "_last_managed", None) or {"color": True, "typography_keys": []}
         restore_color = bool(managed.get("color", True))
         allowed_keys = set(_MANAGED_SETTINGS_KEYS if restore_color else ()) | set(managed.get("typography_keys", ()))
 

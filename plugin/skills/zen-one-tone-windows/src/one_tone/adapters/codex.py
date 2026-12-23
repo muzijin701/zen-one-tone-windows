@@ -15,7 +15,7 @@ from ..plan import Plan
 from ..inventory import inventory_groups, inventory_report
 from ..storage import atomic_write_text
 from ..typography import clamp_chatgpt_font_size
-from .base import AdapterResult, field_capabilities
+from .base import AdapterResult, plan_capabilities, read_managed_scope, write_managed_scope
 
 CHATGPT_APP_CONFIG_SCHEMA_V1 = "chatgpt-app-config-v1"
 _THEME_TABLES = (
@@ -134,7 +134,7 @@ def _generated_values(plan: Plan) -> dict[str, Any]:
 
 
 def _theme_metadata(plan: Plan | None = None, status: str = "supported", *, target_instance: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    statuses = {name: status if capability == "supported" else capability for name, capability in field_capabilities("chatgpt-app").items()}
+    statuses = plan_capabilities("chatgpt-app", plan, status)
     values = _generated_values(plan) if plan else {}
     metadata: dict[str, Any] = {
         "field_capabilities": statuses,
@@ -243,6 +243,7 @@ def _matches_plan(payload: dict[str, Any], plan: Plan) -> bool:
 
 
 class CodexAdapter:
+    uses_managed_scope = True
     target = "chatgpt-app"
 
     def __init__(self, config_path: Path | None = None, *, target_instance: Mapping[str, Any] | None = None) -> None:
@@ -351,7 +352,7 @@ class CodexAdapter:
             }
             self._last_managed = managed
             if backup_dir is not None:
-                atomic_write_text(backup_dir / "codex-managed.json", json.dumps(managed, sort_keys=True))
+                write_managed_scope(backup_dir / "codex-managed.json", managed)
             if updated != original:
                 atomic_write_text(self.config_path, updated, newline="")
             return AdapterResult(
@@ -404,12 +405,9 @@ class CodexAdapter:
             desktop = current_doc["desktop"]
             original = baseline["desktop"]
             managed_path = backup_dir / "codex-managed.json"
-            if managed_path.is_file():
-                managed = json.loads(managed_path.read_text(encoding="utf-8"))
-            elif self._last_managed is not None:
-                managed = dict(self._last_managed)
-            else:
-                managed = {"color": True, "desktop_keys": ["appearanceTheme"], "font_keys": []}
+            managed = read_managed_scope(managed_path, metadata)
+            if managed is None:
+                managed = self._last_managed or {"color": True, "desktop_keys": ["appearanceTheme"], "font_keys": []}
             restore_color = bool(managed.get("color", False))
             desktop_keys = tuple(managed.get("desktop_keys", ()))
             font_keys = tuple(managed.get("font_keys", ()))

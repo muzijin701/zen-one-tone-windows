@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from .palette import _blend, contrast_ratio, readable_text, relative_luminance
@@ -11,7 +12,7 @@ DSH_VERSION = "0.2.2-rc.5"
 DSH_SUPPORTED_VERSIONS: tuple[str, ...] = ("0.2.2-rc.5", "0.3.0-rc.4")
 DSH_MODE = "ui-theme.preference"
 DSH_BUNDLE = "one-tone-dsh-theme"
-DSH_BUNDLE_VERSION = "0.1.0"
+DSH_BUNDLE_VERSION = "0.2.0"
 DSH_INSTALL = "desktop.theme_bundle"
 DSH_SOLID = "--dsw-menu-backdrop-filter"
 DSH_TYPOGRAPHY_TOKENS: tuple[str, ...] = (
@@ -52,6 +53,26 @@ DSH_COLORS = {
     "--dsw-specific-sidebar-nav-item-active": "surface_raised",
     "--dsw-specific-sidebar-nav-item-active-accent": "surface_raised",
 }
+
+
+def validate_theme_tokens(tokens: dict) -> None:
+    """Check the entire merged payload against the host.js injection contract."""
+    for name, pair in tokens.items():
+        if not isinstance(pair, dict) or pair.keys() != {"light", "dark"}:
+            raise ValueError(f"Invalid Harness mode pair for {name}")
+        for value in pair.values():
+            if not isinstance(value, str):
+                raise ValueError(f"Invalid Harness token value for {name}")
+            if name in DSH_COLORS:
+                valid = re.fullmatch(r"#[0-9A-Fa-f]{6}", value)
+            elif name in DSH_TYPOGRAPHY_TOKENS and "font-size" in name:
+                valid = re.fullmatch(r"(?:[89]|[1-6]\d|7[0-2])px", value)
+            elif name in DSH_TYPOGRAPHY_TOKENS:
+                valid = value.strip() and not re.search(r"[\x00-\x1f;{}()<>\\]", value)
+            else:
+                valid = name == DSH_SOLID and value == "none"
+            if not valid:
+                raise ValueError(f"Invalid Harness token: {name}")
 
 
 def typography_tokens(typography: dict[str, object]) -> dict[str, dict[str, str]]:

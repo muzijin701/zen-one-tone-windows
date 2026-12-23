@@ -624,10 +624,14 @@ def expected_capabilities(
         for name in typo_fields:
             if name in result[target]:
                 result[target][name] = "supported" if name in active_typo else "not-applicable"
+        if target == "antigravity" and typography.get("sans_font") and not typography.get("antigravity_font"):
+            result[target]["jetski.typeface"] = "unsupported"
         if not has_color:
             for name, status in list(result[target].items()):
                 if name not in typo_fields and status == "supported":
                     result[target][name] = "not-applicable"
+        if target == "deepseek-harness" and active_typo:
+            result[target][DSH_INSTALL] = "supported"
         if instance.get("status") == "skipped" or (not has_color and not target_has_typography_work(target, typography)):
             result[target].update({name: "unsupported" for name, status in result[target].items() if status == "supported"})
     return result

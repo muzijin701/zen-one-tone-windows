@@ -414,3 +414,12 @@ def test_oklch_tonal_ramp_v4_standard_green_and_saturated_primaries():
     # Pure red preserves natural vivid chroma instead of dull salmon
     red_light = generate_palette("#FF0000", "light")
     assert _oklch_components(red_light["accent"])[1] >= 0.19
+
+
+def test_semantic_colors_are_continuous_across_hue_center():
+    from one_tone.palette import _oklab_delta_e, generate_mode_palettes
+
+    left, right = map(generate_mode_palettes, ("#FF002A", "#FF002B"))
+    for mode in ("light", "dark"):
+        for role in ("error", "error_text"):
+            assert _oklab_delta_e(left[mode][role], right[mode][role]) < 0.01
