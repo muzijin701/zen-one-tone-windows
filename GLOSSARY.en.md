@@ -2,7 +2,7 @@
 
 [简体中文](GLOSSARY.md)
 
-One-Tone coordinates supported Windows themes from one seed color and provides verification and transactional rollback.
+One-Tone coordinates color themes, typography, and non-admin display scaling across supported Windows targets with verification and transactional rollback.
 
 [Architecture](docs/architecture.en.md) · [Testing](docs/testing.en.md)
 
@@ -18,7 +18,7 @@ A set of **Visual role** colors derived from one **Seed Color**.
 The visual identity of the **Seed Color** in theme accents and surfaces, including neutrality or a near-neutral tint.
 
 **Tonal surface**  
-A low-chroma background role that reflects the **Theme anchor** and uses lightness to distinguish adjacent regions.
+A visibly tinted background role anchored to the **Theme anchor** that retains unmistakable theme color identity in both light and dark modes (without collapsing into near-white or near-black) and uses lightness to distinguish adjacent regions.
 
 **Mode-independent tonal surface**  
 A mid-dark **Tonal surface** independent of app mode, used for Windows wallpaper, desktop background, inactive title bars, and the Antigravity Hub startup fallback.
@@ -27,7 +27,7 @@ A mid-dark **Tonal surface** independent of app mode, used for Windows wallpaper
 A theme whose host derives its colors from a **Seed Color** and system mode. One-Tone verifies the inputs it supplies.
 
 **Preset-matched theme**  
-The host preset perceptually closest to the target **Palette**. A match outside tolerance requires explicit acceptance.
+The host preset perceptually closest to the target **Palette**, always selected automatically and reported honestly as approximate (`partial`).
 
 **Appearance-safe Palette**  
 A **Palette** that preserves visual hierarchy, theme identity, and distinct states while meeting 7:1 body text, 4.5:1 functional and semantic text, and 3:1 interactive boundary contrast.
@@ -104,6 +104,18 @@ An active accent region in the Windows Shell that carries white system glyphs.
 **Desktop wallpaper state**  
 The wallpaper paths and desktop background color that Explorer actually uses across monitors.
 
+**Typography profile**
+The optional set of font families, font sizes, discrete font presets, and non-admin scaling settings chosen in a **Plan**, decoupled from **Seed Color** so unspecified dimensions stay unchanged.
+
+**Non-admin display scaling**
+Per-user Windows scaling settings adjustable and restorable without administrator privileges, covering accessibility text size and active per-monitor DPI scale steps.
+
+**Discrete font preset**
+A fixed set of built-in font choices exposed by a **Target** when arbitrary font family names are unsupported (such as Antigravity's built-in font options).
+
+**Scale-mapped typography**
+Mapping pixel font sizes onto a percentage scale (or accepting an explicit scale) for a **Target** that exposes font scaling rather than direct pixel sizes.
+
 ## Targets and distribution
 
 **Marketplace**  
@@ -164,10 +176,7 @@ The process of closing an app and confirming its exit before a protected write. 
 The `github-copilot` Target for the standalone Windows app `github.exe`, which uses a **Preset-matched theme**.
 
 **Chrome desktop browser**  
-The `chrome` Target for Google Chrome on Windows, which configures a **Seed-driven native theme** in the active profile.
-
-**Chrome theme sync isolation**  
-Disabling theme sync for the primary account or a legacy full-sync profile while preserving other sync types such as bookmarks, passwords, and extensions.
+The `chrome` Target for Google Chrome on Windows, which configures a local **Seed-driven native theme** and web typography in the active profile without mutating cloud sync toggles.
 
 **Standard editor configuration priority**  
 The VS Code family instance selection rule that prefers standard user directories and includes discovered portable mirrors.

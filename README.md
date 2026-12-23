@@ -2,9 +2,9 @@
 
 [English](README.en.md)
 
-选一个主色，自动统一 Windows 桌面、壁纸和常用软件的配色主题。
+选一个主色、字体字号或屏幕缩放，安全统一 Windows 桌面、壁纸和常用软件的外观。
 
-- **支持系统**：Windows 10 22H2+（build `>= 19045`）和 Windows 11 22H2+（build `>= 22621`）；Cursor 暂不在主题支持列表中。
+- **支持系统**：Windows 10 22H2+（build `>= 19045`）和 Windows 11 22H2+（build `>= 22621`）。
 
 ## 安装与更新
 
@@ -44,10 +44,10 @@ Codex 桌面端也可从插件目录添加市场。Antigravity 可运行 `agy pl
 - **Claude Code**：输入 `/zen-one-tone-windows`（独立安装）或 `/zen-one-tone-windows:zen-one-tone-windows`（插件安装）
 - **Antigravity / Grok Build / Copilot CLI**：输入 `/zen-one-tone-windows` 或从斜杠菜单中选择
 
-直接告诉 Agent 你想要的主色（或需要调整的应用范围）：
+直接告诉 Agent 你想调整的外观维度（主色、字体与字号、Windows 文本/显示器缩放，或作用范围）；信息不全时 Agent 会分步给出推荐选项向你确认：
 
 ```text
-使用 $zen-one-tone-windows，把我的电脑主题统一为绿色 #22C55E。
+使用 $zen-one-tone-windows，把我的电脑主题统一为绿色 #008000，正文无衬线字体设为 Microsoft YaHei，代码字体设为 Cascadia Mono，字号 16。
 ```
 
 ### 工作流与安全回滚
@@ -59,7 +59,7 @@ Codex 桌面端也可从插件目录添加市场。Antigravity 可运行 `agy pl
 ## 使用须知
 
 - 先保存工作。应用或回滚主题时，可能关闭 Chrome、MATLAB、GitHub Copilot 桌面端和 DeepSeek Harness 等应用，工具不会替你重开。
-- Windows 可能关闭透明效果以应用主题。字体和无关个人设置会保留，不支持的设置不会修改。
+- Windows 配色可能关闭透明效果；系统字体族不做管理员级注册表修改，仅按需调整免管理员的辅助功能文本缩放与显示器 DPI 缩放。未指定的维度（如只改颜色不改字体，或只改字体不改颜色）与无关个人设置均予保留，Chrome 绝不修改云端同步开关。
 - [支持的应用与限制](docs/supported-apps.md)列出了全部支持目标、部分支持项和会关闭窗口的应用。
 - 卸载插件前，如希望恢复原有桌面外观，请先让 Agent 运行 `rollback --latest`。
 

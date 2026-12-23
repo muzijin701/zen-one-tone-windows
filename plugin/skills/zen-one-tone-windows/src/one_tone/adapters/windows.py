@@ -23,7 +23,8 @@ from ..palette import (
 )
 from ..plan import Plan
 from ..storage import BYTES_MARKER, atomic_write_bytes, atomic_write_text, json_safe
-from .base import AdapterResult
+from ..typography import VALID_DISPLAY_SCALES as _DPI_SCALE_TABLE
+from .base import AdapterResult, read_managed_scope, write_managed_scope
 
 try:
     import winreg
@@ -37,6 +38,7 @@ DESKTOP_KEY = r"Control Panel\Desktop"
 COLORS_KEY = r"Control Panel\Colors"
 EXPLORER_ACCENT_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"
 DWM_KEY = r"Software\Microsoft\Windows\DWM"
+ACCESSIBILITY_KEY = r"Software\Microsoft\Accessibility"
 THEME_VALUES = (
     "EnableTransparency",
     "AutoColorization",
@@ -52,6 +54,7 @@ THEME_VALUES = (
     "ColorizationColor",
     "ColorizationAfterglow",
     "Background",
+    "TextScaleFactor",
 )
 REGISTRY_PATHS = {
     "EnableTransparency": PERSONALIZE_KEY,
@@ -68,6 +71,7 @@ REGISTRY_PATHS = {
     "ColorizationColor": DWM_KEY,
     "ColorizationAfterglow": DWM_KEY,
     "Background": COLORS_KEY,
+    "TextScaleFactor": ACCESSIBILITY_KEY,
 }
 REGISTRY_VALUE_NAMES = {
     "StartTaskbarColorPrevalence": "ColorPrevalence",
@@ -124,11 +128,39 @@ class InMemoryDesktopBackend:
     def get_high_contrast(self) -> bool | None:
         return False
 
-    def __init__(self, wallpaper: str = "", background_color: str | None = None, monitor_count: int = 1) -> None:
+    def __init__(
+        self,
+        wallpaper: str = "",
+        background_color: str | None = None,
+        monitor_count: int = 1,
+        displays: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.wallpaper = wallpaper
         self.background_color = background_color
         self.monitor_wallpapers: list[str] | None = [wallpaper] * monitor_count if monitor_count > 1 else None
         self.refresh_count = 0
+        self.displays: list[dict[str, Any]] = [dict(item) for item in displays] if displays is not None else [
+            {
+                "id": f"display-{idx}",
+                "name": f"Monitor-{idx + 1}",
+                "current_scale": 100,
+                "recommended_scale": 100,
+                "allowed_scales": [100, 125, 150, 175, 200],
+            }
+            for idx in range(max(1, monitor_count))
+        ]
+
+    def get_display_scales(self) -> list[dict[str, Any]]:
+        return [dict(item) for item in self.displays]
+
+    def set_display_scale(self, display_id: str, scale: int) -> bool:
+        for item in self.displays:
+            if item["id"] == display_id:
+                if scale not in item["allowed_scales"]:
+                    return False
+                item["current_scale"] = int(scale)
+                return True
+        return False
 
     def get_wallpaper(self) -> str:
         if self.monitor_wallpapers:
@@ -467,7 +499,156 @@ class _DesktopWallpaperCOM:
         return hr >= 0
 
 
+class _LUID(ctypes.Structure):
+    _fields_ = [("LowPart", ctypes.c_uint32), ("HighPart", ctypes.c_int32)]
+
+
+class _DISPLAYCONFIG_PATH_SOURCE_INFO(ctypes.Structure):
+    _fields_ = [("adapterId", _LUID), ("id", ctypes.c_uint32), ("modeInfoIdx", ctypes.c_uint32), ("statusFlags", ctypes.c_uint32)]
+
+
+class _DISPLAYCONFIG_RATIONAL(ctypes.Structure):
+    _fields_ = [("Numerator", ctypes.c_uint32), ("Denominator", ctypes.c_uint32)]
+
+
+class _DISPLAYCONFIG_PATH_TARGET_INFO(ctypes.Structure):
+    _fields_ = [
+        ("adapterId", _LUID), ("id", ctypes.c_uint32), ("modeInfoIdx", ctypes.c_uint32),
+        ("outputTechnology", ctypes.c_uint32), ("rotation", ctypes.c_uint32),
+        ("scaling", ctypes.c_uint32), ("refreshRate", _DISPLAYCONFIG_RATIONAL),
+        ("scanLineOrdering", ctypes.c_uint32), ("targetAvailable", ctypes.c_int32),
+        ("statusFlags", ctypes.c_uint32),
+    ]
+
+
+class _DISPLAYCONFIG_PATH_INFO(ctypes.Structure):
+    _fields_ = [("sourceInfo", _DISPLAYCONFIG_PATH_SOURCE_INFO), ("targetInfo", _DISPLAYCONFIG_PATH_TARGET_INFO), ("flags", ctypes.c_uint32)]
+
+
+class _DISPLAYCONFIG_MODE_INFO(ctypes.Structure):
+    _fields_ = [("infoType", ctypes.c_uint32), ("id", ctypes.c_uint32), ("adapterId", _LUID), ("raw", ctypes.c_byte * 48)]
+
+
+class _DISPLAYCONFIG_DEVICE_INFO_HEADER(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int32), ("size", ctypes.c_uint32), ("adapterId", _LUID), ("id", ctypes.c_uint32)]
+
+
+class _DISPLAYCONFIG_SOURCE_DPI_SCALE_GET(ctypes.Structure):
+    _fields_ = [
+        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+        ("minScaleRel", ctypes.c_int32),
+        ("curScaleRel", ctypes.c_int32),
+        ("maxScaleRel", ctypes.c_int32),
+    ]
+
+
+class _DISPLAYCONFIG_SOURCE_DPI_SCALE_SET(ctypes.Structure):
+    _fields_ = [
+        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+        ("scaleRel", ctypes.c_int32),
+    ]
+
+
+class _DISPLAYCONFIG_TARGET_DEVICE_NAME(ctypes.Structure):
+    _fields_ = [
+        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+        ("flags", ctypes.c_uint32),
+        ("outputTechnology", ctypes.c_uint32),
+        ("edidManufactureId", ctypes.c_uint16),
+        ("edidProductCodeId", ctypes.c_uint16),
+        ("connectorInstance", ctypes.c_uint32),
+        ("monitorFriendlyDeviceName", ctypes.c_wchar * 64),
+        ("monitorDevicePath", ctypes.c_wchar * 128),
+    ]
+
+
+def _query_active_display_paths() -> list[tuple[Any, Any]]:
+    if not hasattr(ctypes, "windll"):
+        return []
+    user32 = ctypes.windll.user32
+    num_paths = ctypes.c_uint32()
+    num_modes = ctypes.c_uint32()
+    if user32.GetDisplayConfigBufferSizes(2, ctypes.byref(num_paths), ctypes.byref(num_modes)) != 0:
+        return []
+    paths = (_DISPLAYCONFIG_PATH_INFO * num_paths.value)()
+    modes = (_DISPLAYCONFIG_MODE_INFO * num_modes.value)()
+    if user32.QueryDisplayConfig(2, ctypes.byref(num_paths), paths, ctypes.byref(num_modes), modes, None) != 0:
+        return []
+    result: list[tuple[Any, Any]] = []
+    for idx in range(num_paths.value):
+        path = paths[idx]
+        tname = _DISPLAYCONFIG_TARGET_DEVICE_NAME()
+        tname.header.type = 2
+        tname.header.size = ctypes.sizeof(tname)
+        tname.header.adapterId = path.targetInfo.adapterId
+        tname.header.id = path.targetInfo.id
+        if user32.DisplayConfigGetDeviceInfo(ctypes.byref(tname)) != 0 or not tname.monitorDevicePath.strip():
+            # An enumeration index cannot identify the same display across hotplug events.
+            return []
+        result.append((path, tname))
+    return result
+
+
 class WindowsDesktopBackend:
+    def get_display_scales(self) -> list[dict[str, Any]]:
+        if not hasattr(ctypes, "windll"):
+            return []
+        user32 = ctypes.windll.user32
+        displays: list[dict[str, Any]] = []
+        for idx, (path, tname) in enumerate(_query_active_display_paths()):
+            dpi = _DISPLAYCONFIG_SOURCE_DPI_SCALE_GET()
+            dpi.header.type = -3
+            dpi.header.size = ctypes.sizeof(dpi)
+            dpi.header.adapterId = path.sourceInfo.adapterId
+            dpi.header.id = path.sourceInfo.id
+            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(dpi)) != 0:
+                return []
+            rec_idx = abs(dpi.minScaleRel)
+            cur_idx = rec_idx + dpi.curScaleRel
+            max_idx = min(len(_DPI_SCALE_TABLE) - 1, rec_idx + dpi.maxScaleRel)
+            if not (0 <= cur_idx < len(_DPI_SCALE_TABLE)) or not (0 <= rec_idx < len(_DPI_SCALE_TABLE)):
+                return []
+            device_id = tname.monitorDevicePath.strip()
+            name = tname.monitorFriendlyDeviceName.strip() or f"Display-{idx + 1}"
+            displays.append({
+                "id": device_id,
+                "name": name,
+                "current_scale": _DPI_SCALE_TABLE[cur_idx],
+                "recommended_scale": _DPI_SCALE_TABLE[rec_idx],
+                "allowed_scales": list(_DPI_SCALE_TABLE[:max_idx + 1]),
+            })
+        return displays
+
+    def set_display_scale(self, display_id: str, scale: int) -> bool:
+        if not hasattr(ctypes, "windll"):
+            return False
+        user32 = ctypes.windll.user32
+        for path, tname in _query_active_display_paths():
+            device_id = tname.monitorDevicePath.strip()
+            if device_id != display_id:
+                continue
+            dpi = _DISPLAYCONFIG_SOURCE_DPI_SCALE_GET()
+            dpi.header.type = -3
+            dpi.header.size = ctypes.sizeof(dpi)
+            dpi.header.adapterId = path.sourceInfo.adapterId
+            dpi.header.id = path.sourceInfo.id
+            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(dpi)) != 0:
+                return False
+            rec_idx = abs(dpi.minScaleRel)
+            max_idx = min(len(_DPI_SCALE_TABLE) - 1, rec_idx + dpi.maxScaleRel)
+            allowed = _DPI_SCALE_TABLE[:max_idx + 1]
+            if scale not in allowed:
+                return False
+            target_idx = allowed.index(scale)
+            req = _DISPLAYCONFIG_SOURCE_DPI_SCALE_SET()
+            req.header.type = -4
+            req.header.size = ctypes.sizeof(req)
+            req.header.adapterId = path.sourceInfo.adapterId
+            req.header.id = path.sourceInfo.id
+            req.scaleRel = target_idx - rec_idx
+            return user32.DisplayConfigSetDeviceInfo(ctypes.byref(req)) == 0
+        return False
+
     def get_high_contrast(self) -> bool | None:
         if not hasattr(ctypes, "windll"):
             return None
@@ -668,37 +849,89 @@ def generate_accent_palette(accent: str) -> bytes:
 
 
 def _theme_registry_values(plan: Plan) -> dict[str, int | bytes | str]:
-    shell_accent = _shell_accent(plan.seed_color)
-    accent = windows_color_value(shell_accent)
-    backdrop = mode_independent_surface(plan.seed_color)
-    inactive_titlebar = mode_independent_inactive_titlebar(plan.seed_color, shell_accent=shell_accent)
-    surface_rgb = " ".join(str(channel) for channel in parse_hex_color(backdrop))
-    values: dict[str, int | bytes | str] = {
-        "EnableTransparency": 0,
-        "SystemUsesLightTheme": 0,
-        "StartTaskbarColorPrevalence": 1,
-        "TitleBarColorPrevalence": 1,
-        "AccentColorMenu": accent,
-        "StartColorMenu": accent,
-        "AccentPalette": generate_accent_palette(plan.seed_color),
-        "AccentColor": accent,
-        "AccentColorInactive": windows_color_value(inactive_titlebar),
-        "ColorizationColor": windows_colorization_value(shell_accent),
-        "ColorizationAfterglow": windows_colorization_value(shell_accent),
-        "Background": surface_rgb,
-    }
+    values: dict[str, int | bytes | str] = {}
+    if plan.has_color and plan.seed_color is not None:
+        shell_accent = _shell_accent(plan.seed_color)
+        accent = windows_color_value(shell_accent)
+        backdrop = mode_independent_surface(plan.seed_color)
+        inactive_titlebar = mode_independent_inactive_titlebar(plan.seed_color, shell_accent=shell_accent)
+        surface_rgb = " ".join(str(channel) for channel in parse_hex_color(backdrop))
+        values.update({
+            "EnableTransparency": 0,
+            "SystemUsesLightTheme": 0,
+            "StartTaskbarColorPrevalence": 1,
+            "TitleBarColorPrevalence": 1,
+            "AccentColorMenu": accent,
+            "StartColorMenu": accent,
+            "AccentPalette": generate_accent_palette(plan.seed_color),
+            "AccentColor": accent,
+            "AccentColorInactive": windows_color_value(inactive_titlebar),
+            "ColorizationColor": windows_colorization_value(shell_accent),
+            "ColorizationAfterglow": windows_colorization_value(shell_accent),
+            "Background": surface_rgb,
+        })
+    if plan.has_typography and plan.typography.get("windows_text_scale") is not None:
+        values["TextScaleFactor"] = int(plan.typography["windows_text_scale"])
     return values
 
 
 def _field_statuses(plan: Plan, status: str, shell_mode: str = "dark") -> dict[str, str]:
     statuses = {name: status for name in _theme_registry_values(plan)}
-    statuses["wallpaper"] = status
+    if plan.has_color:
+        statuses["wallpaper"] = status
+    if plan.has_typography and plan.typography.get("display_scales"):
+        statuses["display.scales"] = status
     statuses.update({
         "AppsUseLightTheme": "not-applicable",
         "AutoColorization": "not-applicable",
         "highContrast": "not-applicable",
     })
     return statuses
+
+
+def _resolve_display_scale_targets(
+    requested: Mapping[str, int],
+    displays: list[dict[str, Any]],
+) -> tuple[dict[str, int], str | None]:
+    if not requested:
+        return {}, None
+    if not displays:
+        return {}, "No active Windows displays available for DPI scaling"
+    resolved: dict[str, int] = {}
+    if "*" in requested:
+        uniform = int(requested["*"])
+        for disp in displays:
+            if uniform not in disp.get("allowed_scales", []):
+                return {}, f"Display {disp['name']!r} does not allow {uniform}% scaling (allowed: {disp.get('allowed_scales')})"
+            resolved[str(disp["id"])] = uniform
+    for selector, scale in requested.items():
+        if selector == "*":
+            continue
+        matches = [
+            disp for disp in displays
+            if disp["name"].casefold() == selector.casefold() or str(disp["id"]).casefold() == selector.casefold()
+        ]
+        if not matches:
+            return {}, f"Windows display {selector!r} not found among active displays"
+        if len(matches) != 1:
+            return {}, f"Ambiguous Windows display {selector!r}; use a unique display ID"
+        disp = matches[0]
+        if int(scale) not in disp.get("allowed_scales", []):
+            return {}, f"Display {disp['name']!r} does not allow {scale}% scaling (allowed: {disp.get('allowed_scales')})"
+        resolved[str(disp["id"])] = int(scale)
+    return resolved, None
+
+
+def _planned_display_scales(plan: Plan, live: list[dict[str, Any]]) -> tuple[dict[str, int], str | None]:
+    requested = plan.typography["display_scales"]
+    frozen = plan.target_instances.get("windows", {}).get("displays", [])
+    expected, error = _resolve_display_scale_targets(requested, frozen)
+    if error:
+        return {}, f"{error}. Run Preview again"
+    actual, error = _resolve_display_scale_targets(requested, live)
+    if error or actual != expected or len({d["id"] for d in live}) != len(live):
+        return {}, error or "Windows display selection changed. Run Preview again"
+    return expected, None
 
 
 def _field_metadata(
@@ -718,6 +951,7 @@ def _field_metadata(
 
 
 class WindowsAdapter:
+    uses_managed_scope = True
     target = "windows"
 
     def __init__(
@@ -732,8 +966,11 @@ class WindowsAdapter:
         self._wallpaper_path: Path | None = None
         self._version: str | None = None
         self._instance: dict[str, Any] = {"status": "skipped"}
+        self._last_managed: dict[str, Any] | None = None
 
     def target_instance(self) -> dict[str, Any]:
+        if self._instance == {"status": "skipped"}:
+            self.detect()
         return dict(self._instance)
 
     def _auto_colorization_active(self) -> bool:
@@ -782,6 +1019,9 @@ class WindowsAdapter:
         return True
 
     def detect(self) -> AdapterResult:
+        return self.detect_for_request(has_color=True)
+
+    def detect_for_request(self, *, has_color: bool) -> AdapterResult:
         detected = detect_windows_version(self.registry)
         if detected is None:
             return AdapterResult(self.target, "skipped", False, False, "Windows 10 22H2+ or Windows 11 22H2+ not detected")
@@ -790,6 +1030,8 @@ class WindowsAdapter:
         high_contrast = self.desktop.get_high_contrast()
         app_mode = self._mode("AppsUseLightTheme")
         shell_mode = self._mode("SystemUsesLightTheme")
+        get_displays = getattr(self.desktop, "get_display_scales", None)
+        displays = get_displays() if callable(get_displays) else []
         metadata = {
             "system_mode": app_mode,
             "app_mode": app_mode,
@@ -798,12 +1040,13 @@ class WindowsAdapter:
             "automatic_accent_enabled": self._auto_colorization_active(),
             "high_contrast": high_contrast,
             "high_contrast_evidence": "SystemParametersInfoW(SPI_GETHIGHCONTRAST)",
+            "displays": displays,
         }
-        self._instance = {"status": "ok" if high_contrast is False else "skipped", **metadata, "windows_build": build}
-        if high_contrast is not False:
+        self._instance = {"status": "ok" if not has_color or high_contrast is False else "skipped", **metadata, "windows_build": build}
+        if has_color and high_contrast is not False:
             return AdapterResult(self.target, "skipped", False, False,
                                  "High contrast is active or could not be determined; system appearance preserved", metadata=metadata)
-        if self._auto_colorization_active():
+        if has_color and self._auto_colorization_active():
             return AdapterResult(
                 self.target,
                 "partial",
@@ -839,10 +1082,13 @@ class WindowsAdapter:
                         backup_name = f"original-wallpaper-{idx}"
                         shutil.copy2(path, backup_dir / backup_name)
                         wallpaper_backups[path] = backup_name
+            get_displays = getattr(self.desktop, "get_display_scales", None)
+            displays = get_displays() if callable(get_displays) else []
             metadata: dict[str, Any] = {
                 "registry": {name: _json_safe_registry_value(value) for name, value in registry_values.items()},
                 "wallpaper": old_path,
                 "background_color": background_color,
+                "display_scales": {str(d["id"]): int(d["current_scale"]) for d in displays},
             }
             if isinstance(monitor_wallpapers, dict) and monitor_wallpapers:
                 metadata["monitor_wallpapers"] = dict(monitor_wallpapers)
@@ -853,30 +1099,123 @@ class WindowsAdapter:
             return AdapterResult(self.target, "failed", False, False, f"Windows snapshot failed: {error}")
 
     def apply(self, plan: Plan) -> AdapterResult:
+        return self._apply_impl(plan, backup_dir=None)
+
+    def apply_with_backup(self, plan: Plan, backup_dir: Path) -> AdapterResult:
+        return self._apply_impl(plan, backup_dir=backup_dir)
+
+    def _apply_impl(self, plan: Plan, *, backup_dir: Path | None) -> AdapterResult:
         changed = False
+        want_color = plan.has_color and plan.seed_color is not None
+        want_text_scale = plan.has_typography and plan.typography.get("windows_text_scale") is not None
+        requested_displays = plan.typography.get("display_scales") or {} if plan.has_typography else {}
+        if not (want_color or want_text_scale or requested_displays):
+            return AdapterResult(self.target, "skipped", False, False, "Windows has no applicable fields for this Plan")
         try:
-            if self.desktop.get_high_contrast() is not False:
+            if want_color and self.desktop.get_high_contrast() is not False:
                 return AdapterResult(self.target, "skipped", False, False, "High contrast is active or unknown; configuration preserved")
-            backdrop = mode_independent_surface(plan.seed_color)
-            self.config.wallpaper_dir.mkdir(parents=True, exist_ok=True)
-            wallpaper_path = (self.config.wallpaper_dir / f"{plan.id}.png").resolve()
-            self._wallpaper_path = generate_wallpaper(backdrop, wallpaper_path)
-            if not self.desktop.set_wallpaper(str(self._wallpaper_path)):
-                return AdapterResult(self.target, "failed", True, False, "Windows wallpaper API rejected the generated wallpaper")
-            changed = True
-            set_bg = getattr(self.desktop, "set_background_color", None)
-            if callable(set_bg):
-                set_bg(backdrop)
+            resolved_display_targets: dict[str, int] = {}
+            if requested_displays:
+                get_displays = getattr(self.desktop, "get_display_scales", None)
+                displays = get_displays() if callable(get_displays) else []
+                resolved_display_targets, disp_err = _planned_display_scales(plan, displays)
+                if disp_err is not None:
+                    return AdapterResult(self.target, "failed", False, False, disp_err, metadata={"aborted_before_write": True})
+                if backup_dir is None:
+                    return AdapterResult(
+                        self.target,
+                        "failed",
+                        False,
+                        False,
+                        "Windows display scale writes require a Snapshot",
+                        metadata={"aborted_before_write": True},
+                    )
+                snap_path = backup_dir / "windows.json"
+                try:
+                    snap_state = json.loads(snap_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as error:
+                    return AdapterResult(
+                        self.target,
+                        "failed",
+                        False,
+                        False,
+                        f"Windows snapshot unreadable before display scale write: {error}",
+                        metadata={"aborted_before_write": True},
+                    )
+                saved_scales = snap_state.get("display_scales") if isinstance(snap_state, dict) else None
+                if not isinstance(saved_scales, dict):
+                    return AdapterResult(
+                        self.target,
+                        "failed",
+                        False,
+                        False,
+                        "Windows snapshot is missing display_scales before write",
+                        metadata={"aborted_before_write": True},
+                    )
+                missing_displays = [
+                    disp_id
+                    for disp_id in resolved_display_targets
+                    if disp_id not in saved_scales
+                    or not isinstance(saved_scales[disp_id], int)
+                    or isinstance(saved_scales[disp_id], bool)
+                ]
+                if missing_displays:
+                    return AdapterResult(
+                        self.target,
+                        "failed",
+                        False,
+                        False,
+                        f"Windows display scale snapshot is missing original scale for: {', '.join(sorted(missing_displays))}",
+                        metadata={"aborted_before_write": True},
+                    )
+
+            managed = {
+                "color": want_color,
+                "text_scale": want_text_scale,
+                "display_scales": sorted(resolved_display_targets.keys()),
+            }
+            self._last_managed = managed
+            if backup_dir is not None:
+                write_managed_scope(backup_dir / "windows-managed.json", managed)
+
+            generated: dict[str, Any] = {}
+            if want_color and plan.seed_color is not None:
+                backdrop = mode_independent_surface(plan.seed_color)
+                self.config.wallpaper_dir.mkdir(parents=True, exist_ok=True)
+                wallpaper_path = (self.config.wallpaper_dir / f"{plan.id}.png").resolve()
+                self._wallpaper_path = generate_wallpaper(backdrop, wallpaper_path)
+                if not self.desktop.set_wallpaper(str(self._wallpaper_path)):
+                    return AdapterResult(self.target, "failed", True, False, "Windows wallpaper API rejected the generated wallpaper")
+                changed = True
+                set_bg = getattr(self.desktop, "set_background_color", None)
+                if callable(set_bg):
+                    set_bg(backdrop)
+                generated["wallpaper"] = str(self._wallpaper_path)
+
             registry_values = _theme_registry_values(plan)
             for name, value in registry_values.items():
                 self.registry.set_value(name, value)
-            self.desktop.refresh_theme()
-            auto_colorization = self._auto_colorization_active()
+                changed = True
+            generated.update(registry_values)
+
+            if resolved_display_targets:
+                set_scale = getattr(self.desktop, "set_display_scale", None)
+                if not callable(set_scale):
+                    return AdapterResult(self.target, "failed", changed, False, "Windows display scale API is unavailable")
+                for disp_id, scale in resolved_display_targets.items():
+                    if not set_scale(disp_id, scale):
+                        return AdapterResult(self.target, "failed", changed, False, f"Windows display scale API rejected {scale}% for {disp_id}")
+                    changed = True
+                generated["display.scales"] = dict(resolved_display_targets)
+
+            if want_color or want_text_scale:
+                self.desktop.refresh_theme()
+            auto_colorization = want_color and self._auto_colorization_active()
             metadata = _field_metadata(
                 plan,
                 "applied",
                 self._mode("SystemUsesLightTheme"),
-                {**registry_values, "wallpaper": str(self._wallpaper_path)},
+                generated,
             )
             if auto_colorization:
                 return AdapterResult(
@@ -890,31 +1229,52 @@ class WindowsAdapter:
                     metadata=metadata,
                 )
             return AdapterResult(
-                self.target, "ok", True, False, "theme colors and generated wallpaper applied", version=self._version,
+                self.target, "ok", changed, False, "Windows appearance and scaling applied", version=self._version,
                 metadata=metadata,
             )
         except (OSError, KeyError, ValueError) as error:
             return AdapterResult(self.target, "failed", changed, False, f"Windows apply failed: {error}")
 
     def verify(self, plan: Plan) -> AdapterResult:
-        if self.desktop.get_high_contrast() is not False:
+        want_color = plan.has_color and plan.seed_color is not None
+        want_text_scale = plan.has_typography and plan.typography.get("windows_text_scale") is not None
+        requested_displays = plan.typography.get("display_scales") or {} if plan.has_typography else {}
+        if not (want_color or want_text_scale or requested_displays):
+            return AdapterResult(self.target, "skipped", False, False, "Windows has no applicable fields for this Plan")
+        if want_color and self.desktop.get_high_contrast() is not False:
             return AdapterResult(self.target, "skipped", False, False, "High contrast is active or unknown; configuration rendering cannot be accepted")
-        backdrop = mode_independent_surface(plan.seed_color)
-        expected_path = self._wallpaper_path or (self.config.wallpaper_dir / f"{plan.id}.png").resolve()
         expected_registry = _theme_registry_values(plan)
-        colors_ok = all(self.registry.get_value(name) == value for name, value in expected_registry.items())
-        wallpaper_ok = (
-            expected_path is not None
-            and Path(expected_path).is_file()
-            and self._wallpaper_matches(str(expected_path), expected_background_color=backdrop)
-        )
-        verified = colors_ok and wallpaper_ok
-        auto_colorization = self._auto_colorization_active()
+        registry_ok = all(self.registry.get_value(name) == value for name, value in expected_registry.items())
+        generated: dict[str, Any] = dict(expected_registry)
+        wallpaper_ok = True
+        if want_color and plan.seed_color is not None:
+            backdrop = mode_independent_surface(plan.seed_color)
+            expected_path = self._wallpaper_path or (self.config.wallpaper_dir / f"{plan.id}.png").resolve()
+            wallpaper_ok = (
+                expected_path is not None
+                and Path(expected_path).is_file()
+                and self._wallpaper_matches(str(expected_path), expected_background_color=backdrop)
+            )
+            generated["wallpaper"] = str(expected_path)
+        display_ok = True
+        if requested_displays:
+            get_displays = getattr(self.desktop, "get_display_scales", None)
+            displays = get_displays() if callable(get_displays) else []
+            resolved_targets, disp_err = _planned_display_scales(plan, displays)
+            if disp_err is not None:
+                display_ok = False
+            else:
+                by_id = {str(d["id"]): int(d["current_scale"]) for d in displays}
+                display_ok = all(by_id.get(disp_id) == scale for disp_id, scale in resolved_targets.items())
+                generated["display.scales"] = dict(resolved_targets)
+
+        verified = registry_ok and wallpaper_ok and display_ok
+        auto_colorization = want_color and self._auto_colorization_active()
         metadata = _field_metadata(
             plan,
             "verified" if verified else "failed",
             self._mode("SystemUsesLightTheme"),
-            {**expected_registry, "wallpaper": str(expected_path)},
+            generated,
         )
         if verified and auto_colorization:
             return AdapterResult(
@@ -929,60 +1289,96 @@ class WindowsAdapter:
             )
         return AdapterResult(
             self.target, "ok" if verified else "failed", False, verified,
-            "Windows theme and wallpaper verified" if verified else "Windows theme or wallpaper mismatch", version=self._version,
+            "Windows appearance and scaling verified" if verified else "Windows appearance or scaling mismatch", version=self._version,
             metadata=metadata,
         )
 
     def rollback(self, backup_dir: Path, metadata: Mapping[str, Any] | None = None) -> AdapterResult:
         try:
-            import shutil
+            state = json.loads((backup_dir / "windows.json").read_text(encoding="utf-8"))
+            managed_path = backup_dir / "windows-managed.json"
+            managed = read_managed_scope(managed_path, metadata)
+            if managed is None:
+                managed = self._last_managed or {"color": True, "text_scale": False, "display_scales": []}
+            restore_color = bool(managed.get("color", True))
+            restore_text_scale = bool(managed.get("text_scale", False))
+            restore_display_ids = [str(item) for item in managed.get("display_scales", [])]
 
-            metadata = json.loads((backup_dir / "windows.json").read_text(encoding="utf-8"))
-            registry_values = {name: _registry_value_from_json(value) for name, value in metadata["registry"].items()}
-            auto_colorization = registry_values.pop("AutoColorization", None)
-            if auto_colorization:
-                self.registry.set_value("AutoColorization", 0)
-            self.registry.restore_values(registry_values)
-            old_path = str(metadata.get("wallpaper", ""))
-            old_bg_color = metadata.get("background_color") or _rgb_string_to_hex(registry_values.get("Background"))
-            monitor_wallpapers = metadata.get("monitor_wallpapers")
-            wallpaper_backups = metadata.get("wallpaper_backups") or {}
-            original_backup = backup_dir / "original-wallpaper"
-            if old_path and original_backup.is_file() and not Path(old_path).is_file():
-                atomic_write_bytes(Path(old_path), original_backup.read_bytes())
-            if isinstance(wallpaper_backups, dict):
-                for dest_path, backup_name in wallpaper_backups.items():
-                    backup_file = backup_dir / str(backup_name)
-                    if dest_path and backup_file.is_file() and not Path(dest_path).is_file():
-                        atomic_write_bytes(Path(dest_path), backup_file.read_bytes())
-            try:
-                if isinstance(monitor_wallpapers, dict) and monitor_wallpapers and callable(getattr(self.desktop, "set_monitor_wallpapers", None)):
-                    if not self.desktop.set_monitor_wallpapers(monitor_wallpapers):
+            all_reg = {name: _registry_value_from_json(value) for name, value in state["registry"].items()}
+            restored = True
+            if restore_color:
+                color_reg = {k: v for k, v in all_reg.items() if k != "TextScaleFactor"}
+                auto_colorization = color_reg.pop("AutoColorization", None)
+                if auto_colorization:
+                    self.registry.set_value("AutoColorization", 0)
+                self.registry.restore_values(color_reg)
+                old_path = str(state.get("wallpaper", ""))
+                old_bg_color = state.get("background_color") or _rgb_string_to_hex(color_reg.get("Background"))
+                monitor_wallpapers = state.get("monitor_wallpapers")
+                wallpaper_backups = state.get("wallpaper_backups") or {}
+                original_backup = backup_dir / "original-wallpaper"
+                if old_path and original_backup.is_file() and not Path(old_path).is_file():
+                    atomic_write_bytes(Path(old_path), original_backup.read_bytes())
+                if isinstance(wallpaper_backups, dict):
+                    for dest_path, backup_name in wallpaper_backups.items():
+                        backup_file = backup_dir / str(backup_name)
+                        if dest_path and backup_file.is_file() and not Path(dest_path).is_file():
+                            atomic_write_bytes(Path(dest_path), backup_file.read_bytes())
+                try:
+                    if isinstance(monitor_wallpapers, dict) and monitor_wallpapers and callable(getattr(self.desktop, "set_monitor_wallpapers", None)):
+                        if not self.desktop.set_monitor_wallpapers(monitor_wallpapers):
+                            return AdapterResult(self.target, "failed", True, False, "Windows wallpaper restore was rejected")
+                    elif not self.desktop.set_wallpaper(old_path):
                         return AdapterResult(self.target, "failed", True, False, "Windows wallpaper restore was rejected")
-                elif not self.desktop.set_wallpaper(old_path):
-                    return AdapterResult(self.target, "failed", True, False, "Windows wallpaper restore was rejected")
-                if isinstance(old_bg_color, str):
-                    set_bg = getattr(self.desktop, "set_background_color", None)
-                    if callable(set_bg):
-                        set_bg(old_bg_color)
-                self.registry.restore_values(registry_values)
-            finally:
-                if auto_colorization is None:
-                    self.registry.delete_value("AutoColorization")
+                    if isinstance(old_bg_color, str):
+                        set_bg = getattr(self.desktop, "set_background_color", None)
+                        if callable(set_bg):
+                            set_bg(old_bg_color)
+                    self.registry.restore_values(color_reg)
+                finally:
+                    if auto_colorization is None:
+                        self.registry.delete_value("AutoColorization")
+                    else:
+                        self.registry.set_value("AutoColorization", auto_colorization)
+                restored = restored and all(
+                    self.registry.get_value(name) == color_reg.get(name)
+                    for name in color_reg
+                    if name != "AutoColorization"
+                )
+                restored = restored and self.registry.get_value("AutoColorization") == auto_colorization
+                restored = restored and self._wallpaper_matches(
+                    old_path,
+                    expected_background_color=old_bg_color if isinstance(old_bg_color, str) else None,
+                    expected_monitor_wallpapers=monitor_wallpapers if isinstance(monitor_wallpapers, dict) else None,
+                )
+
+            if restore_text_scale:
+                saved_scale = all_reg.get("TextScaleFactor")
+                self.registry.restore_values({"TextScaleFactor": saved_scale})
+                restored = restored and (self.registry.get_value("TextScaleFactor") == saved_scale)
+
+            if restore_display_ids:
+                saved_scales = state.get("display_scales")
+                set_scale = getattr(self.desktop, "set_display_scale", None)
+                get_displays = getattr(self.desktop, "get_display_scales", None)
+                if not isinstance(saved_scales, dict) or not callable(set_scale) or not callable(get_displays):
+                    restored = False
                 else:
-                    self.registry.set_value("AutoColorization", auto_colorization)
-            self.desktop.refresh_theme()
-            restored = all(
-                self.registry.get_value(name) == registry_values.get(name)
-                for name in registry_values
-                if name != "AutoColorization"
-            )
-            restored = restored and self.registry.get_value("AutoColorization") == auto_colorization
-            restored = restored and self._wallpaper_matches(
-                old_path,
-                expected_background_color=old_bg_color if isinstance(old_bg_color, str) else None,
-                expected_monitor_wallpapers=monitor_wallpapers if isinstance(monitor_wallpapers, dict) else None,
-            )
-            return AdapterResult(self.target, "ok" if restored else "failed", True, restored, "Windows theme and wallpaper restored" if restored else "Windows restore verification failed", version=self._version)
-        except (OSError, KeyError, json.JSONDecodeError) as error:
+                    for disp_id in restore_display_ids:
+                        saved = saved_scales.get(disp_id)
+                        if not isinstance(saved, int) or isinstance(saved, bool):
+                            restored = False
+                            continue
+                        if not set_scale(disp_id, saved):
+                            restored = False
+                    live = {str(d["id"]): int(d["current_scale"]) for d in get_displays()}
+                    for disp_id in restore_display_ids:
+                        saved = saved_scales.get(disp_id)
+                        if not isinstance(saved, int) or isinstance(saved, bool) or live.get(disp_id) != saved:
+                            restored = False
+
+            if restore_color or restore_text_scale:
+                self.desktop.refresh_theme()
+            return AdapterResult(self.target, "ok" if restored else "failed", True, restored, "Windows settings restored" if restored else "Windows restore verification failed", version=self._version)
+        except (OSError, KeyError, ValueError) as error:
             return AdapterResult(self.target, "failed", False, False, f"Windows rollback failed: {error}")

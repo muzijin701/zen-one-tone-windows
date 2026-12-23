@@ -6,8 +6,8 @@ from math import hypot
 
 from .palette import _oklab_components, _oklab_delta_e, generate_mode_palettes
 
-GITHUB_COPILOT_CATALOG_VERSION = "1.6.0"
-THEME_SETTINGS_VERSION = 7
+GITHUB_COPILOT_CATALOG_VERSION = "1.8.0"
+THEME_SETTINGS_VERSION = 1
 
 
 @dataclass(frozen=True)

@@ -293,13 +293,12 @@ def test_plan_rejects_missing_or_relative_chrome_target_instance(tmp_path):
         load_plan("plan-chrome-rel-inst-001", tmp_path)
 
 
-def test_chrome_plan_rejects_account_mode_without_fingerprint(tmp_path):
+def test_chrome_plan_accepts_local_only_instance_without_sync_binding(tmp_path):
     _, instance = _chrome_instance(tmp_path)
-    instance.update(sync_mode="account", sync_isolation_required=True)
     plan = create_plan("#C7EDCC", ["chrome"], target_instances={"chrome": instance})
     save_plan(plan, tmp_path)
-    with pytest.raises(PlanIntegrityError, match="sync binding"):
-        load_plan(plan.id, tmp_path)
+    loaded = load_plan(plan.id, tmp_path)
+    assert loaded.target_instances["chrome"]["preferences_path"] == instance["preferences_path"]
 
 
 def test_old_v12_plan_is_rejected_for_v13_appearance_policy(tmp_path):
@@ -341,18 +340,18 @@ def test_plan_validates_frozen_github_copilot_target_instance(tmp_path):
         "#22C55E",
         ["github-copilot"],
         plan_id="plan-copilot-valid-001",
-        target_instances={"github-copilot": {"status": "ok", "data_db_path": str(db_path), "schema_version": 7}},
+        target_instances={"github-copilot": {"status": "ok", "data_db_path": str(db_path), "schema_version": 1}},
     )
     assert valid_plan.target_instances["github-copilot"]["preset_name"]
-    assert valid_plan.target_instances["github-copilot"]["allow_distant_preset"] is False
+    assert valid_plan.target_instances["github-copilot"]["allow_distant_preset"] is True
     save_plan(valid_plan, tmp_path)
     assert load_plan("plan-copilot-valid-001", tmp_path) == valid_plan
 
     # Unknown preset_name or relative path or bad schema_version must be rejected
     for suffix, mutated in (
-        ("rel", {"status": "ok", "data_db_path": "relative/data.db", "schema_version": 7, "preset_name": "GitHub"}),
-        ("preset", {"status": "ok", "data_db_path": str(db_path), "schema_version": 7, "preset_name": "NonExistentTheme"}),
-        ("ver", {"status": "ok", "data_db_path": str(db_path), "schema_version": 5, "preset_name": "GitHub"}),
+        ("rel", {"status": "ok", "data_db_path": "relative/data.db", "schema_version": 1, "preset_name": "GitHub"}),
+        ("preset", {"status": "ok", "data_db_path": str(db_path), "schema_version": 1, "preset_name": "NonExistentTheme"}),
+        ("ver", {"status": "ok", "data_db_path": str(db_path), "schema_version": 7, "preset_name": "GitHub"}),
     ):
         payload = valid_plan.to_dict()
         payload["id"] = f"plan-copilot-bad-{suffix}"
@@ -361,3 +360,14 @@ def test_plan_validates_frozen_github_copilot_target_instance(tmp_path):
         (tmp_path / f"plan-copilot-bad-{suffix}.json").write_text(json.dumps(payload), encoding="utf-8")
         with pytest.raises(PlanIntegrityError):
             load_plan(f"plan-copilot-bad-{suffix}", tmp_path)
+
+
+def test_pre_scope_plan_requires_new_preview_even_with_valid_hash(tmp_path):
+    plan = create_plan(None, ["windows"], typography={"windows_text_scale": 125})
+    path = save_plan(plan, tmp_path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["appearance_policy"]["revision"] = "2026-12-23.v24"
+    payload["hash"] = compute_plan_hash(payload)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(PlanIntegrityError, match="appearance policy"):
+        load_plan(plan.id, tmp_path)

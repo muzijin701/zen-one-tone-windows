@@ -79,7 +79,8 @@ def harness(tmp_path):
             state["dependencies"].pop(DSH_BUNDLE)
             state["dsh"]["profile"]["bundles"].remove(DSH_BUNDLE)
         manifest.write_text(json.dumps(state))
-        return subprocess.CompletedProcess(command, int(action in failures), b"", b"")
+        failed = action in failures or (action == "add" and archive.name in failures)
+        return subprocess.CompletedProcess(command, int(failed), b"", b"")
 
     def adapter(instance=None, process="stopped", process_closer=None):
         return DeepSeekHarnessAdapter(
@@ -185,7 +186,7 @@ def test_detect_conflicts_and_requires_frozen_instance(harness, tmp_path):
 
 @pytest.mark.parametrize("command", ["preview", "sync"])
 def test_deepseek_harness_is_included_by_default(command):
-    args = _build_parser().parse_args([command, "#22C55E"])
+    args = _build_parser().parse_args([command, "--seed-color", "#22C55E"])
     assert "deepseek-harness" in _target_names(args.targets)
 
 
@@ -248,3 +249,134 @@ def test_dsh_palette_contrast(seed):
         button_text = tokens["--dsw-alias-label-primary-foreground"][mode]
         for field in ("alias-brand-primary", "alias-button-primary-hover"):
             assert contrast_ratio(button_text, tokens[f"--dsw-{field}"][mode]) >= 4.5
+
+
+def test_color_only_apply_preserves_existing_typography_tokens_and_verifies(harness, tmp_path):
+    factory, patch, _, _, _ = harness
+    target = "deepseek-harness"
+    store = TransactionStore(tmp_path / "transactions")
+
+    # 1. Apply a typography-only Plan first
+    typo_adapter = factory()
+    assert typo_adapter.detect().status == "ok"
+    typo_instance = typo_adapter.target_instance()
+    typo_plan = create_plan(
+        None,
+        [target],
+        typography={"mono_font": "Cascadia Mono", "ui_font_size": 16},
+        target_instances={target: typo_instance},
+    )
+    first = apply_plan(typo_plan, {target: factory(typo_instance)}, store, confirm=True)
+    assert first.status == TransactionStatus.APPLIED
+
+    # 2. Apply a color-only Plan afterwards: existing typography tokens must be preserved
+    color_plan, color_instance = _preview(factory, tmp_path, "#008000")
+    color_adapter = factory(color_instance)
+    second = apply_plan(color_plan, {target: color_adapter}, store, confirm=True)
+    assert second.status == TransactionStatus.APPLIED
+
+    palette_path = patch.parent / "one-tone-theme.json"
+    original_bytes = palette_path.read_bytes()
+    written = json.loads(original_bytes.decode("utf-8"))
+    assert written["tokens"]["--ds-font-family-code"] == {"light": "Cascadia Mono", "dark": "Cascadia Mono"}
+    assert written["tokens"]["--dsh-content-font-size"] == {"light": "16px", "dark": "16px"}
+    assert "--dsw-alias-bg-base" in written["tokens"]
+    assert color_adapter.verify(color_plan).verified is True
+
+    # Tampering with an unexpected non-typography token still fails verify
+    tampered = json.loads(original_bytes.decode("utf-8"))
+    tampered["tokens"]["--dsw-unexpected-token"] = {"light": "#000000", "dark": "#FFFFFF"}
+    palette_path.write_text(json.dumps(tampered), encoding="utf-8")
+    assert color_adapter.verify(color_plan).verified is False
+
+    # Restore exact post-apply bytes and roll back color-only transaction -> original typography-only palette restored
+    palette_path.write_bytes(original_bytes)
+    assert store.rollback(second.id, {target: factory(color_instance)}).status == TransactionStatus.ROLLED_BACK
+    restored = json.loads(palette_path.read_text(encoding="utf-8"))
+    assert restored["tokens"]["--ds-font-family-code"] == {"light": "Cascadia Mono", "dark": "Cascadia Mono"}
+    assert "--dsw-alias-bg-base" not in restored["tokens"]
+
+
+@pytest.mark.parametrize("seed", [None, "#008000"])
+def test_host_injects_all_typography_tokens_and_rejects_invalid_values(tmp_path, seed):
+    import shutil
+    from one_tone.dsh_theme import DSH_TYPOGRAPHY_TOKENS, validate_theme_tokens
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required to run the bundled host")
+    host = Path(__file__).resolve().parents[2] / "plugin/skills/zen-one-tone-windows/src/one_tone/dsh_bundle/host.js"
+    plan = create_plan(seed, ["deepseek-harness"], typography={
+        "mono_font": "Cascadia Mono", "sans_font": "Noto Sans SC", "ui_font_size": 16, "code_font_size": 14,
+    })
+    tokens = theme_tokens(plan)
+    assert set(DSH_TYPOGRAPHY_TOKENS) <= tokens.keys()
+    script = """
+        import { apply } from '%s'
+        const table = []
+        apply({ profileContext: {name: 'desktop', dir: process.argv[1]},
+                on: (name, cb) => cb(table) })
+        console.log(JSON.stringify(table))
+    """ % host.as_uri()
+
+    def inject(values):
+        (tmp_path / "one-tone-theme.json").write_text(json.dumps({"schema": 1, "tokens": values}))
+        return json.loads(subprocess.check_output([node, "--input-type=module", "-e", script, str(tmp_path)]))
+
+    assert inject(tokens) == [{"kind": "global", "name": "__ONE_TONE_DSH_PALETTE__", "value": tokens}]
+    for name, value in (("--dsh-code-font-size", "huge"), ("--dsw-font-mono", "x; color:red"),
+                        ("--dsw-unknown", "#ABCDEF"), ("--dsh-code-font-size", "99px")):
+        invalid = {**tokens, name: {"light": value, "dark": value}}
+        assert not inject(invalid)
+        with pytest.raises(ValueError):
+            validate_theme_tokens(invalid)
+
+
+@pytest.mark.parametrize("fail_upgrade", [False, True])
+def test_trusted_legacy_bundle_upgrade_and_rollback(harness, tmp_path, fail_upgrade):
+    from one_tone.adapters.deepseek_harness import _FILES
+
+    factory, patch, manifest, commands, failures = harness
+    profile = patch.parent
+    old_archive = profile / "one-tone-dsh-theme-0.1.0.tgz"
+    fixture = Path(__file__).parent / "fixtures/harness-v0.1.0"
+    package = profile / "node_modules" / DSH_BUNDLE
+    package.mkdir(parents=True)
+    with tarfile.open(old_archive, "w:gz", format=tarfile.USTAR_FORMAT) as tar:
+        for name in ("package.json", "cordis.patch.yml", "host.js", "client.js"):
+            source = fixture / name if (fixture / name).exists() else _FILES / name
+            data = source.read_bytes()
+            item = tarfile.TarInfo(f"package/{name}")
+            item.size = len(data)
+            tar.addfile(item, io.BytesIO(data))
+            (package / name).write_bytes(data)
+    state = json.loads(manifest.read_text())
+    state["dependencies"][DSH_BUNDLE] = f"file:{old_archive.as_posix()}"
+    state["dsh"]["profile"]["bundles"].append(DSH_BUNDLE)
+    manifest.write_text(json.dumps(state))
+    palette = profile / "one-tone-theme.json"
+    palette.write_text('{"schema":1,"tokens":{"--dsw-alias-bg-base":{"light":"#FEFEFE","dark":"#020202"}}}')
+    before = palette.read_bytes()
+    plan, instance = _preview(factory, tmp_path)
+    assert instance["upgrade_from_sha256"] and instance["install_bundle"]
+    assert not commands
+    store = TransactionStore(tmp_path / "tx")
+    adapters = {"deepseek-harness": factory(instance)}
+    if fail_upgrade:
+        failures.add(_ARCHIVE)
+    record = apply_plan(plan, adapters, store, confirm=True)
+    if fail_upgrade:
+        assert record.status == TransactionStatus.FAILED
+        assert record.results["deepseek-harness"][-1]["operation"] == "auto_rollback"
+        assert record.results["deepseek-harness"][-1]["verified"]
+    else:
+        assert record.status == TransactionStatus.APPLIED
+        assert commands == ["remove", "add"]
+        assert json.loads((package / "package.json").read_text())["version"] == "0.2.0"
+        assert store.rollback(record.id, adapters).status == TransactionStatus.ROLLED_BACK
+    assert commands == ["remove", "add", "remove", "add"]
+    assert (package / "host.js").read_bytes() == (fixture / "host.js").read_bytes()
+    assert palette.read_bytes() == before
+    assert json.loads(manifest.read_text()) == state
+    (package / "host.js").write_text("modified")
+    assert factory().detect().status == "skipped"

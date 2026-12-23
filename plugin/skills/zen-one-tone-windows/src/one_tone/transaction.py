@@ -11,11 +11,9 @@ from typing import Any, Mapping
 
 from .adapters import AdapterResult, ThemeAdapter, UnsupportedAdapter
 from .inventory import inventory_groups, inventory_report
-from .plan import (
-    APPEARANCE_POLICY, Plan, PlanIntegrityError, compute_plan_hash,
-    copilot_preset_requires_opt_in, copilot_preset_skip_message,
-)
+from .plan import APPEARANCE_POLICY, Plan, PlanIntegrityError, compute_plan_hash
 from .storage import atomic_write_text, json_safe, validate_safe_component
+from .typography import target_has_typography_work
 
 class TransactionStatus(str, Enum):
     PENDING = "PENDING"
@@ -291,6 +289,13 @@ def _with_field_evidence(result: AdapterResult) -> AdapterResult:
     return replace(result, metadata=metadata)
 
 
+def detect_target(adapter: ThemeAdapter, *, has_color: bool) -> AdapterResult:
+    detect = getattr(adapter, "detect_for_request", None)
+    if callable(detect):
+        return detect(has_color=has_color)
+    return adapter.detect()
+
+
 def apply_plan(
     plan: Plan,
     adapters: Mapping[str, ThemeAdapter],
@@ -310,17 +315,16 @@ def apply_plan(
     compensation_failed = False
 
     for target in plan.targets:
-        if target == "github-copilot" and copilot_preset_requires_opt_in(plan):
+        if not plan.has_color and not target_has_typography_work(target, plan.typography):
             store.append_operation(record, target, "detect", AdapterResult(
-                target, "skipped", False, False, copilot_preset_skip_message(plan), requires_user_action=True,
-                metadata={"target_instance": plan.target_instances[target]},
+                target, "skipped", False, False, f"no requested typography or scaling fields apply to {target}",
             ))
             partial = True
             unsuccessful_targets = True
             continue
         adapter = adapters.get(target, UnsupportedAdapter(target))
         target_backup = store.backup_path_for(record.id, target)
-        detected = adapter.detect()
+        detected = detect_target(adapter, has_color=plan.has_color)
         store.append_operation(record, target, "detect", detected)
         if detected.status == "skipped":
             partial = True
@@ -334,6 +338,8 @@ def apply_plan(
             continue
 
         snapshot = adapter.snapshot(target_backup)
+        if getattr(adapter, "uses_managed_scope", False):
+            snapshot = replace(snapshot, metadata={**snapshot.metadata, "managed_scope_required": True})
         store.append_operation(record, target, "snapshot", snapshot)
         if snapshot.status == "partial":
             partial = True
@@ -397,6 +403,11 @@ def verify_plan(plan: Plan, adapters: Mapping[str, ThemeAdapter]) -> dict[str, A
     """Read current target state and compare it with the saved Plan."""
     results = {}
     for target in plan.targets:
+        if not plan.has_color and not target_has_typography_work(target, plan.typography):
+            results[target] = _with_field_evidence(
+                AdapterResult(target, "skipped", False, False, f"no requested typography or scaling fields apply to {target}")
+            )
+            continue
         result = adapters.get(target, UnsupportedAdapter(target)).verify(plan)
         results[target] = _with_field_evidence(result)
     return results

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import tomllib
@@ -13,7 +14,8 @@ from tomlkit.exceptions import TOMLKitError
 from ..plan import Plan
 from ..inventory import inventory_groups, inventory_report
 from ..storage import atomic_write_text
-from .base import AdapterResult, field_capabilities
+from ..typography import clamp_chatgpt_font_size
+from .base import AdapterResult, plan_capabilities, read_managed_scope, write_managed_scope
 
 CHATGPT_APP_CONFIG_SCHEMA_V1 = "chatgpt-app-config-v1"
 _THEME_TABLES = (
@@ -56,6 +58,9 @@ def _is_v1_payload(payload: object) -> bool:
     appearance_theme = desktop.get("appearanceTheme")
     if appearance_theme is not None and appearance_theme not in ("dark", "light", "system"):
         return False
+    for size_key in ("sansFontSize", "pagesFontSize", "codeFontSize"):
+        if size_key in desktop and (not isinstance(desktop[size_key], int) or isinstance(desktop[size_key], bool)):
+            return False
     for table_name in ("appearanceLightChromeTheme", "appearanceDarkChromeTheme"):
         if table_name not in desktop:
             continue
@@ -94,11 +99,43 @@ def _skip_result(message: str) -> AdapterResult:
     return AdapterResult("chatgpt-app", "skipped", False, False, message)
 
 
+def _plan_updates(plan: Plan) -> dict[str, dict[str, Any]]:
+    updates: dict[str, dict[str, Any]] = {}
+    if plan.has_color:
+        updates.update(_theme_updates(plan.palettes))
+    if plan.has_typography:
+        desktop_updates = updates.setdefault("desktop", {})
+        if plan.typography.get("ui_font_size") is not None:
+            size = clamp_chatgpt_font_size(int(plan.typography["ui_font_size"]))
+            desktop_updates["sansFontSize"] = size
+            desktop_updates["pagesFontSize"] = size
+        if plan.typography.get("code_font_size") is not None:
+            desktop_updates["codeFontSize"] = clamp_chatgpt_font_size(int(plan.typography["code_font_size"]))
+        if not desktop_updates:
+            updates.pop("desktop", None)
+        font_updates: dict[str, str] = {}
+        if plan.typography.get("sans_font"):
+            font_updates["ui"] = str(plan.typography["sans_font"])
+        if plan.typography.get("mono_font"):
+            font_updates["code"] = str(plan.typography["mono_font"])
+        if font_updates:
+            for table_name in _THEME_TABLES:
+                updates[f"{table_name}.fonts"] = dict(font_updates)
+    return updates
+
+
+def _generated_values(plan: Plan) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    for table, entries in _plan_updates(plan).items():
+        prefix = table.removeprefix("desktop.") if table != "desktop" else ""
+        for key, value in entries.items():
+            values[f"{prefix}.{key}" if prefix else key] = value
+    return values
+
+
 def _theme_metadata(plan: Plan | None = None, status: str = "supported", *, target_instance: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    statuses = {name: status if capability == "supported" else capability for name, capability in field_capabilities("chatgpt-app").items()}
-    values = {f"{table.removeprefix('desktop.')}.{key}": value for table, entries in _theme_updates(plan.palettes).items() for key, value in entries.items()} if plan else {}
-    if plan:
-        values["appearanceTheme"] = "system"
+    statuses = plan_capabilities("chatgpt-app", plan, status)
+    values = _generated_values(plan) if plan else {}
     metadata: dict[str, Any] = {
         "field_capabilities": statuses,
         "generated_values": values,
@@ -154,18 +191,21 @@ def _restore_items(current, original, keys: tuple[str, ...]) -> None:
             current.pop(key, None)
 
 
-def _restore_theme(current, original, name: str) -> None:
+def _restore_theme(current, original, name: str, *, restore_color: bool = True, font_keys: tuple[str, ...] = ()) -> None:
     if name not in current and name not in original:
         return
     baseline = original.get(name, tomlkit.table())
     theme = current.setdefault(name, tomlkit.table())
-    _restore_items(theme, baseline, (*_THEME_FIELDS, "accentSource", "contrast", "opaqueWindows"))
-
-    if "semanticColors" in theme or "semanticColors" in baseline:
-        semantic = theme.setdefault("semanticColors", tomlkit.table())
-        _restore_items(semantic, baseline.get("semanticColors", tomlkit.table()), _SEMANTIC_FIELDS)
-        if "semanticColors" not in baseline and not semantic:
-            del theme["semanticColors"]
+    if restore_color:
+        _restore_items(theme, baseline, (*_THEME_FIELDS, "accentSource", "contrast", "opaqueWindows"))
+        if "semanticColors" in theme or "semanticColors" in baseline:
+            semantic = theme.setdefault("semanticColors", tomlkit.table())
+            _restore_items(semantic, baseline.get("semanticColors", tomlkit.table()), _SEMANTIC_FIELDS)
+            if "semanticColors" not in baseline and not semantic:
+                del theme["semanticColors"]
+    if font_keys and ("fonts" in theme or "fonts" in baseline):
+        fonts = theme.setdefault("fonts", tomlkit.table())
+        _restore_items(fonts, baseline.get("fonts", tomlkit.table()), font_keys)
     if "fonts" not in baseline and "fonts" in theme and not theme["fonts"]:
         del theme["fonts"]
     if name not in original and not theme:
@@ -174,30 +214,41 @@ def _restore_theme(current, original, name: str) -> None:
 
 def _matches_plan(payload: dict[str, Any], plan: Plan) -> bool:
     desktop = payload["desktop"]
-    if desktop.get("appearanceTheme") != "system":
-        return False
-    updates = _theme_updates(plan.palettes)
-    for full_table_name, mode in zip(_THEME_TABLES, ("light", "dark")):
-        theme = desktop.get(full_table_name.split(".", 1)[1])
-        if not isinstance(theme, dict):
+    updates = _plan_updates(plan)
+    for key, value in updates.get("desktop", {}).items():
+        if desktop.get(key) != value:
             return False
-        expected = updates[full_table_name]
-        if any(theme.get(key) != value for key, value in expected.items()):
-            return False
-        if not isinstance(theme.get("fonts"), dict):
-            return False
-        semantic = theme.get("semanticColors")
-        expected_semantic = updates[f"{full_table_name}.semanticColors"]
-        if not isinstance(semantic, dict) or any(semantic.get(key) != value for key, value in expected_semantic.items()):
-            return False
+    if plan.has_color:
+        for full_table_name in _THEME_TABLES:
+            theme = desktop.get(full_table_name.split(".", 1)[1])
+            if not isinstance(theme, dict):
+                return False
+            expected = updates[full_table_name]
+            if any(theme.get(key) != value for key, value in expected.items()):
+                return False
+            if not isinstance(theme.get("fonts"), dict):
+                return False
+            semantic = theme.get("semanticColors")
+            expected_semantic = updates[f"{full_table_name}.semanticColors"]
+            if not isinstance(semantic, dict) or any(semantic.get(key) != value for key, value in expected_semantic.items()):
+                return False
+    for full_table_name in _THEME_TABLES:
+        font_expected = updates.get(f"{full_table_name}.fonts")
+        if font_expected:
+            theme = desktop.get(full_table_name.split(".", 1)[1])
+            fonts = theme.get("fonts") if isinstance(theme, dict) else None
+            if not isinstance(fonts, dict) or any(fonts.get(key) != value for key, value in font_expected.items()):
+                return False
     return True
 
 
 class CodexAdapter:
+    uses_managed_scope = True
     target = "chatgpt-app"
 
     def __init__(self, config_path: Path | None = None, *, target_instance: Mapping[str, Any] | None = None) -> None:
         self._frozen_instance: dict[str, Any] | None = dict(target_instance) if target_instance is not None else None
+        self._last_managed: dict[str, Any] | None = None
         if self._frozen_instance is not None:
             raw_path = self._frozen_instance.get("config_path")
             if self._frozen_instance.get("status") == "ok" and isinstance(raw_path, str) and raw_path and Path(raw_path).is_absolute():
@@ -264,26 +315,44 @@ class CodexAdapter:
             return AdapterResult(self.target, "failed", False, False, f"ChatGPT App snapshot failed: {error}", version=CHATGPT_APP_CONFIG_SCHEMA_V1)
 
     def apply(self, plan: Plan) -> AdapterResult:
+        return self._apply_impl(plan, backup_dir=None)
+
+    def apply_with_backup(self, plan: Plan, backup_dir: Path) -> AdapterResult:
+        return self._apply_impl(plan, backup_dir=backup_dir)
+
+    def _apply_impl(self, plan: Plan, *, backup_dir: Path | None) -> AdapterResult:
         document = self._document()
         if document is None or self.config_path is None:
             return _skip_result(f"ChatGPT App config.toml does not match {CHATGPT_APP_CONFIG_SCHEMA_V1}")
+        updates = _plan_updates(plan)
+        if not updates:
+            return _skip_result("ChatGPT App has no applicable fields for this Plan")
         original, _ = document
         try:
             updated_document = tomlkit.parse(original)
-            for path, values in _theme_updates(plan.palettes).items():
+            for path, values in updates.items():
                 section = updated_document
                 for name in path.split("."):
                     section = section.setdefault(name, tomlkit.table())
                 section.update(values)
-            for table_name in _THEME_TABLES:
-                name = table_name.removeprefix("desktop.")
-                updated_document["desktop"][name].setdefault("fonts", tomlkit.table())
+            if plan.has_color:
+                for table_name in _THEME_TABLES:
+                    name = table_name.removeprefix("desktop.")
+                    updated_document["desktop"][name].setdefault("fonts", tomlkit.table())
             updated = updated_document.as_string()
             candidate = tomllib.loads(updated)
             if not _is_v1_payload(candidate) or not _matches_plan(candidate, plan):
                 return _skip_result("ChatGPT App TOML layout cannot be safely updated; configuration preserved")
             if _read_text(self.config_path) != original:
                 return _skip_result("ChatGPT App config.toml changed during Apply; configuration preserved")
+            managed = {
+                "color": plan.has_color,
+                "desktop_keys": sorted(updates.get("desktop", {}).keys()),
+                "font_keys": sorted(updates.get(f"{_THEME_TABLES[0]}.fonts", {}).keys()),
+            }
+            self._last_managed = managed
+            if backup_dir is not None:
+                write_managed_scope(backup_dir / "codex-managed.json", managed)
             if updated != original:
                 atomic_write_text(self.config_path, updated, newline="")
             return AdapterResult(
@@ -291,7 +360,7 @@ class CodexAdapter:
                 "ok",
                 updated != original,
                 False,
-                "ChatGPT App config.toml theme written",
+                "ChatGPT App config.toml updated",
                 version=CHATGPT_APP_CONFIG_SCHEMA_V1,
                 metadata=_theme_metadata(plan, "applied", target_instance=self.target_instance()),
             )
@@ -335,9 +404,17 @@ class CodexAdapter:
             baseline = tomlkit.parse(saved[0])
             desktop = current_doc["desktop"]
             original = baseline["desktop"]
-            _restore_items(desktop, original, ("appearanceTheme",))
+            managed_path = backup_dir / "codex-managed.json"
+            managed = read_managed_scope(managed_path, metadata)
+            if managed is None:
+                managed = self._last_managed or {"color": True, "desktop_keys": ["appearanceTheme"], "font_keys": []}
+            restore_color = bool(managed.get("color", False))
+            desktop_keys = tuple(managed.get("desktop_keys", ()))
+            font_keys = tuple(managed.get("font_keys", ()))
+            if desktop_keys:
+                _restore_items(desktop, original, desktop_keys)
             for table_name in _THEME_TABLES:
-                _restore_theme(desktop, original, table_name.removeprefix("desktop."))
+                _restore_theme(desktop, original, table_name.removeprefix("desktop."), restore_color=restore_color, font_keys=font_keys)
             candidate = current_doc.as_string()
             actual = tomllib.loads(candidate)
             if actual != current_doc.unwrap() or not _is_v1_payload(actual):

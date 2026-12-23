@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import json
 import os
 import struct
 import subprocess
@@ -10,8 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal, Mapping, Protocol
 
-from ..plan import Plan
 from ..inventory import field_inventory_for
+from ..plan import Plan
+from ..storage import atomic_write_text
 
 AdapterStatus = Literal["ok", "partial", "failed", "skipped"]
 _ERROR_NO_MORE_FILES = 18
@@ -252,3 +255,35 @@ def field_capabilities(
         entry["technical_field"]: statuses.get(entry["technical_field"], "unsupported" if entry["technical_field"] in unsupported else entry["capability_status"])
         for entry in field_inventory_for(target)
     }
+
+
+def plan_capabilities(target: str, plan: Plan | None, stage: str) -> dict[str, str]:
+    fields = plan.field_capabilities[target] if plan is not None else field_capabilities(target)
+    return {name: stage if status == "supported" else status for name, status in fields.items()}
+
+
+def write_managed_scope(path: Path, scope: Mapping[str, Any]) -> None:
+    """Persist the scope before target writes. Keep the receipt if the manifest is lost."""
+    encoded = json.dumps(scope, sort_keys=True)
+    atomic_write_text(path.with_suffix(".sha256"), hashlib.sha256(encoded.encode()).hexdigest())
+    atomic_write_text(path, encoded)
+
+
+def read_managed_scope(path: Path, metadata: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Only pre-manifest snapshots may use legacy rollback rules."""
+    receipt = path.with_suffix(".sha256")
+    required = (metadata or {}).get("managed_scope_required") is True
+    has_receipt = required or receipt.exists() or receipt.is_symlink()
+    if not has_receipt and not path.exists() and not path.is_symlink():
+        return None
+    for item in (path, receipt) if has_receipt else (path,):
+        valid, _, error = verify_unredirected_path(item.absolute(), "Rollback scope", require_file=True)
+        if not valid:
+            raise ValueError(error)
+    raw = path.read_bytes()
+    if has_receipt and hashlib.sha256(raw).hexdigest() != receipt.read_text(encoding="ascii"):
+        raise ValueError(f"Rollback scope differs from the recorded manifest: {path.name}")
+    scope = json.loads(raw)
+    if not isinstance(scope, dict) or not scope:
+        raise ValueError(f"Invalid rollback scope: {path.name}")
+    return scope

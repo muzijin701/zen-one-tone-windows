@@ -13,7 +13,10 @@ from ..palette import contrast_ratio, parse_hex_color
 from ..plan import Plan
 from ..field_mappings import TERMINAL_APPEARANCE_FIELDS, terminal_capabilities, terminal_palette_key, terminal_scheme_colors
 from ..storage import atomic_write_text, loads_jsonc, patch_jsonc_object
-from .base import AdapterResult, field_capabilities, win32_file_version
+from ..typography import px_to_pt_terminal
+from .base import (
+    AdapterResult, plan_capabilities, read_managed_scope, win32_file_version, write_managed_scope,
+)
 
 _SCHEME_NAME = "One Tone"
 _THEME_NAME = "One Tone"
@@ -239,27 +242,35 @@ def _theme_colors(plan: Plan, mode: str | None = None, capabilities: Mapping[str
 
 
 def _generated_values(plan: Plan) -> dict[str, Any]:
-    theme = _theme_colors(plan, "dark")
-    try:
-        profile = _prediction_profile_block(plan)
-    except ValueError:
-        profile = None
-    values = {
-        **_scheme_colors(plan, "dark"),
-        "profile.colorScheme": dict(_SCHEME_MAPPING),
-        **{name: value for name, (value, _) in TERMINAL_APPEARANCE_FIELDS.items()
-           if name not in {"window.frame", "window.unfocusedFrame"}},
-        "window.applicationTheme": theme["window"]["applicationTheme"],
-        **{f"window.{key}": value for key, value in theme["window"].items() if key != "applicationTheme"},
-        **{f"tabRow.{key}": value for key, value in theme["tabRow"].items()},
-        **{f"tab.{key}": value for key, value in theme["tab"].items()},
-    }
-    if profile is not None:
-        values.update({field: profile for field in _PSREADLINE_FIELDS})
+    values: dict[str, Any] = {}
+    if plan.has_color:
+        theme = _theme_colors(plan, "dark")
+        try:
+            profile = _prediction_profile_block(plan)
+        except ValueError:
+            profile = None
+        values.update({
+            **_scheme_colors(plan, "dark"),
+            "profile.colorScheme": dict(_SCHEME_MAPPING),
+            **{name: value for name, (value, _) in TERMINAL_APPEARANCE_FIELDS.items()
+               if name not in {"window.frame", "window.unfocusedFrame"}},
+            "window.applicationTheme": theme["window"]["applicationTheme"],
+            **{f"window.{key}": value for key, value in theme["window"].items() if key != "applicationTheme"},
+            **{f"tabRow.{key}": value for key, value in theme["tabRow"].items()},
+            **{f"tab.{key}": value for key, value in theme["tab"].items()},
+        })
+        if profile is not None:
+            values.update({field: profile for field in _PSREADLINE_FIELDS})
+    if plan.has_typography:
+        if plan.typography.get("mono_font"):
+            values["profile.font.face"] = str(plan.typography["mono_font"])
+        if plan.typography.get("code_font_size") is not None:
+            values["profile.font.size"] = px_to_pt_terminal(int(plan.typography["code_font_size"]))
     return values
 
 
 class TerminalAdapter:
+    uses_managed_scope = True
     target = "terminal"
 
     def __init__(
@@ -272,6 +283,7 @@ class TerminalAdapter:
         terminal_executable: Path | None = None,
     ) -> None:
         self.settings_path = settings_path
+        self._last_managed: dict[str, Any] | None = None
         self._profile_index: int | None = None
         self._resolution_message = ""
         self._target_instance = dict(target_instance or {})
@@ -314,6 +326,20 @@ class TerminalAdapter:
                 )
                 returncode = completed.returncode
                 version = (completed.stdout or "").strip()
+            if not version and "windowsapps" in str(executable).casefold():
+                # MSIX App Execution Aliases are 0-byte reparse points without Win32 version resources.
+                appx_cmd = (
+                    "$pkg = Get-AppxPackage Microsoft.WindowsTerminal | Select-Object -First 1; "
+                    "if (-not $pkg) { $pkg = Get-AppxPackage Microsoft.WindowsTerminalPreview | Select-Object -First 1 }; "
+                    "if ($pkg) { $pkg.Version }"
+                )
+                appx_completed = self._command_runner(
+                    [shutil.which("pwsh") or "pwsh", "-NoProfile", "-NonInteractive", "-Command", appx_cmd],
+                    capture_output=True, text=True, check=False, timeout=10,
+                )
+                if appx_completed.returncode == 0 and (appx_completed.stdout or "").strip():
+                    returncode = 0
+                    version = appx_completed.stdout.strip().splitlines()[-1].strip()
             match = re.fullmatch(r"(\d+)\.(\d+)\.\d+(?:\.\d+)?", version)
             supported = returncode == 0 and match is not None and tuple(map(int, match.groups())) >= (1, 16)
             self._native_info = {
@@ -411,12 +437,12 @@ class TerminalAdapter:
 
     def _metadata(self, status: str = "supported", plan: Plan | None = None, native_status: str | None = None, stage: str = "supported") -> dict[str, Any]:
         self._discover_native_correction()
-        capabilities = field_capabilities(self.target, statuses={
-            **{name: stage if capability == "supported" else capability for name, capability in field_capabilities(self.target).items()},
-            **{name: stage if capability == "supported" else capability for name, capability in self._appearance_capabilities().items()},
-            **self._shell_capabilities(status),
-            _NATIVE_FIELD: native_status or self._native_info["status"],
-        })
+        capabilities = plan_capabilities(self.target, plan, stage)
+        if plan is None or plan.has_color:
+            capabilities.update({name: stage if cap == "supported" else cap
+                                 for name, cap in self._appearance_capabilities().items()})
+            capabilities.update(self._shell_capabilities(status))
+            capabilities[_NATIVE_FIELD] = native_status or self._native_info["status"]
         metadata = {
             "field_capabilities": capabilities,
             "target_instance": self.target_instance(),
@@ -431,7 +457,7 @@ class TerminalAdapter:
         if plan is not None:
             metadata["generated_values"] = {name: value for name, value in _generated_values(plan).items()
                                             if capabilities.get(name) not in {"unsupported", "not-applicable"}}
-            if self._native_info["status"] == "supported":
+            if plan.has_color and self._native_info["status"] == "supported":
                 metadata["generated_values"][_NATIVE_FIELD] = "always"
         return metadata
 
@@ -530,6 +556,12 @@ class TerminalAdapter:
             return AdapterResult(self.target, "failed", False, False, f"Terminal snapshot failed: {error}")
 
     def apply(self, plan: Plan) -> AdapterResult:
+        return self._apply_impl(plan, None)
+
+    def apply_with_backup(self, plan: Plan, backup_dir: Path) -> AdapterResult:
+        return self._apply_impl(plan, backup_dir)
+
+    def _apply_impl(self, plan: Plan, backup_dir: Path | None) -> AdapterResult:
         try:
             raw_text = self.settings_path.read_text(encoding="utf-8")
             settings = loads_jsonc(raw_text)
@@ -546,69 +578,102 @@ class TerminalAdapter:
                 return AdapterResult(self.target, "failed", False, False, "Terminal default Profile could not be resolved")
             self._profile_index, self._resolution_message = resolved
             self._discover_native_correction()
-            profile_color_keys = (*_palette_colors(plan), "cursorColor")
             settings["profiles"].setdefault("defaults", {})
             appearance_capabilities = self._appearance_capabilities()
-            profile_scheme: Any = dict(_SCHEME_MAPPING) if appearance_capabilities["profile.colorScheme"] == "supported" else _SCHEME_MAPPING["dark"]
-            for profile in _profile_appearances(settings):
-                if not isinstance(profile, dict):
-                    continue
-                for key in profile_color_keys:
-                    profile.pop(key, None)
-                profile["colorScheme"] = profile_scheme
-                if appearance_capabilities["profile.tabColor"] == "supported":
-                    profile.pop("tabColor", None)
-                profile.pop("selectionForeground", None)
-                if appearance_capabilities["profile.useAcrylic"] == "supported":
-                    profile["useAcrylic"] = False
-                if appearance_capabilities["profile.backgroundImage"] == "supported":
-                    profile["backgroundImage"] = ""
-                if appearance_capabilities["profile.opacity"] == "supported":
-                    profile["opacity"] = 100
-                    profile.pop("acrylicOpacity", None)
-                if self._native_info["status"] == "supported":
-                    profile["adjustIndistinguishableColors"] = "always"
-            schemes = [item for item in settings.get("schemes", []) if item.get("name") != _SCHEME_NAME]
-            schemes = [item for item in schemes if not str(item.get("name", "")).startswith(f"{_SCHEME_NAME} ")]
-            schemes.extend(_scheme_colors(plan, mode) for mode in ("light", "dark"))
-            settings["schemes"] = schemes
-            themes = [item for item in settings.get("themes", []) if isinstance(item, dict) and item.get("name") != _THEME_NAME]
-            themes = [item for item in themes if not str(item.get("name", "")).startswith(f"{_THEME_NAME} ")]
-            previous_themes = {item.get("name"): item for item in settings.get("themes", []) if isinstance(item, dict)}
-            for mode in ("light", "dark"):
-                theme = _theme_colors(plan, mode, appearance_capabilities)
-                active_name = settings.get("theme")
-                if isinstance(active_name, dict):
-                    active_name = active_name.get(mode)
-                previous = previous_themes.get(theme["name"], previous_themes.get(_THEME_NAME, previous_themes.get(active_name, {})))
-                for section in ("window", "tab", "tabRow"):
-                    theme[section] = {**previous.get(section, {}), **theme.get(section, {})}
-                theme = {**previous, **theme}
-                themes.append(theme)
-            settings["themes"] = themes
-            settings["theme"] = dict(_SCHEME_MAPPING) if appearance_capabilities["theme"] == "supported" else "system"
-            patched = patch_jsonc_object(
-                raw_text,
-                {
+            top_updates: dict[str, Any] = {}
+            if plan.has_color:
+                profile_color_keys = (*_palette_colors(plan), "cursorColor")
+                profile_scheme: Any = dict(_SCHEME_MAPPING) if appearance_capabilities["profile.colorScheme"] == "supported" else _SCHEME_MAPPING["dark"]
+                for profile in _profile_appearances(settings):
+                    if not isinstance(profile, dict):
+                        continue
+                    for key in profile_color_keys:
+                        profile.pop(key, None)
+                    profile["colorScheme"] = profile_scheme
+                    if appearance_capabilities["profile.tabColor"] == "supported":
+                        profile.pop("tabColor", None)
+                    profile.pop("selectionForeground", None)
+                    if appearance_capabilities["profile.useAcrylic"] == "supported":
+                        profile["useAcrylic"] = False
+                    if appearance_capabilities["profile.backgroundImage"] == "supported":
+                        profile["backgroundImage"] = ""
+                    if appearance_capabilities["profile.opacity"] == "supported":
+                        profile["opacity"] = 100
+                        profile.pop("acrylicOpacity", None)
+                    if self._native_info["status"] == "supported":
+                        profile["adjustIndistinguishableColors"] = "always"
+                schemes = [item for item in settings.get("schemes", []) if item.get("name") != _SCHEME_NAME]
+                schemes = [item for item in schemes if not str(item.get("name", "")).startswith(f"{_SCHEME_NAME} ")]
+                schemes.extend(_scheme_colors(plan, mode) for mode in ("light", "dark"))
+                settings["schemes"] = schemes
+                themes = [item for item in settings.get("themes", []) if isinstance(item, dict) and item.get("name") != _THEME_NAME]
+                themes = [item for item in themes if not str(item.get("name", "")).startswith(f"{_THEME_NAME} ")]
+                previous_themes = {item.get("name"): item for item in settings.get("themes", []) if isinstance(item, dict)}
+                for mode in ("light", "dark"):
+                    theme = _theme_colors(plan, mode, appearance_capabilities)
+                    active_name = settings.get("theme")
+                    if isinstance(active_name, dict):
+                        active_name = active_name.get(mode)
+                    previous = previous_themes.get(theme["name"], previous_themes.get(_THEME_NAME, previous_themes.get(active_name, {})))
+                    for section in ("window", "tab", "tabRow"):
+                        theme[section] = {**previous.get(section, {}), **theme.get(section, {})}
+                    theme = {**previous, **theme}
+                    themes.append(theme)
+                settings["themes"] = themes
+                settings["theme"] = dict(_SCHEME_MAPPING) if appearance_capabilities["theme"] == "supported" else "system"
+                top_updates.update({
                     "profiles": settings["profiles"],
                     "schemes": settings["schemes"],
                     "themes": settings["themes"],
                     "theme": settings["theme"],
-                },
+                })
+            if plan.has_typography:
+                defaults = settings["profiles"]["defaults"]
+                font_obj = dict(defaults.get("font") or {}) if isinstance(defaults.get("font"), dict) else {}
+                font_changed = False
+                if plan.typography.get("mono_font"):
+                    font_obj["face"] = str(plan.typography["mono_font"])
+                    font_changed = True
+                if plan.typography.get("code_font_size") is not None:
+                    font_obj["size"] = px_to_pt_terminal(int(plan.typography["code_font_size"]))
+                    font_changed = True
+                if font_changed:
+                    defaults["font"] = font_obj
+                    top_updates["profiles"] = settings["profiles"]
+            if not top_updates:
+                return AdapterResult(self.target, "skipped", False, False, "Terminal has no applicable fields for this Plan")
+            patched = patch_jsonc_object(
+                raw_text,
+                top_updates,
                 expected_dict=settings,
+                recursive=True,
             )
+            managed = {
+                "color": plan.has_color,
+                "font_keys": [key for key, request in (("face", "mono_font"), ("size", "code_font_size"))
+                              if request in plan.typography],
+            }
+            if backup_dir is not None:
+                write_managed_scope(backup_dir / "terminal-managed.json", managed)
+            self._last_managed = managed
             atomic_write_text(self.settings_path, patched)
-            self._discover_shell()
-            shell_status, shell_message = self._apply_profile(plan)
-            limited = "unsupported" in appearance_capabilities.values()
-            overall_status = "partial" if shell_status in {"unsupported", "failed"} or self._native_info["status"] != "supported" or limited else "ok"
-            if shell_status == "failed":
-                overall_status = "failed"
-            shell_capability = "applied" if shell_status == "applied" else shell_status
+            if plan.has_color:
+                self._discover_shell()
+                shell_status, shell_message = self._apply_profile(plan)
+                limited = "unsupported" in appearance_capabilities.values()
+                overall_status = "partial" if shell_status in {"unsupported", "failed"} or self._native_info["status"] != "supported" or limited else "ok"
+                if shell_status == "failed":
+                    overall_status = "failed"
+                shell_capability = "applied" if shell_status == "applied" else shell_status
+                return AdapterResult(
+                    self.target, overall_status, True, False,
+                    f"Terminal Profile updated; {self._resolution_message}; {shell_message}; native correction {self._native_info['status']}; rendering untested",
+                    overall_status == "partial", metadata=self._metadata(shell_capability, plan, "applied" if self._native_info["status"] == "supported" else None, stage="applied"),
+                )
             return AdapterResult(
-                self.target, overall_status, True, False,
-                f"Terminal Profile updated; {self._resolution_message}; {shell_message}; native correction {self._native_info['status']}; rendering untested",
-                overall_status == "partial", metadata=self._metadata(shell_capability, plan, "applied" if self._native_info["status"] == "supported" else None, stage="applied"),
+                self.target, "ok", True, False,
+                f"Terminal font defaults updated; {self._resolution_message}; rendering untested",
+                False, metadata=self._metadata("not-applicable", plan, None, stage="applied"),
             )
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
             return AdapterResult(self.target, "failed", False, False, f"Terminal apply failed: {error}")
@@ -629,6 +694,30 @@ class TerminalAdapter:
             if resolved is None:
                 return AdapterResult(self.target, "failed", False, False, "Terminal default Profile could not be resolved")
             index, message = resolved
+            font_verified = True
+            if plan.has_typography:
+                defaults_font = settings.get("profiles", {}).get("defaults", {}).get("font")
+                if plan.typography.get("mono_font"):
+                    font_verified = font_verified and isinstance(defaults_font, dict) and defaults_font.get("face") == str(plan.typography["mono_font"])
+                if plan.typography.get("code_font_size") is not None:
+                    expected_pt = px_to_pt_terminal(int(plan.typography["code_font_size"]))
+                    actual_pt = defaults_font.get("size") if isinstance(defaults_font, dict) else None
+                    font_verified = (
+                        font_verified
+                        and isinstance(actual_pt, (int, float))
+                        and not isinstance(actual_pt, bool)
+                        and abs(float(actual_pt) - float(expected_pt)) < 1e-6
+                    )
+            if not plan.has_color:
+                return AdapterResult(
+                    self.target,
+                    "ok" if font_verified else "failed",
+                    False,
+                    font_verified,
+                    f"Terminal font defaults verified; {message}; rendering untested" if font_verified else "Terminal font defaults do not match Plan; rendering untested",
+                    False,
+                    metadata=self._metadata("not-applicable", plan, None, stage="verified" if font_verified else "failed"),
+                )
             expected = _palette_colors(plan)
             self._discover_native_correction()
             appearance_capabilities = self._appearance_capabilities()
@@ -648,7 +737,8 @@ class TerminalAdapter:
                 if isinstance(item, dict) and item.get("name") in {"One Tone Light", "One Tone Dark"}
             }
             verified = (
-                all(
+                font_verified
+                and all(
                     isinstance(profile, dict)
                     and profile.get("colorScheme") == profile_scheme
                     and not any(key in profile for key in (*expected, "cursorColor"))
@@ -686,11 +776,46 @@ class TerminalAdapter:
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
             return AdapterResult(self.target, "failed", False, False, f"Terminal verify failed: {error}")
 
+    def _restore_font(self, backup: Path, keys: list[str]) -> AdapterResult:
+        if not keys or any(key not in ("face", "size") for key in keys):
+            raise ValueError("Invalid Terminal font scope")
+        original = loads_jsonc(backup.read_text(encoding="utf-8"))["profiles"]
+        raw = self.settings_path.read_text(encoding="utf-8")
+        current = loads_jsonc(raw)
+        profiles = current.setdefault("profiles", {})
+        defaults = profiles.setdefault("defaults", {})
+        font = defaults.setdefault("font", {})
+        saved = original.get("defaults", {})
+        saved_font = saved.get("font") or {}
+        if not isinstance(font, dict) or not isinstance(saved_font, dict):
+            raise ValueError("Invalid Terminal font object")
+        for key in keys:
+            if key in saved_font:
+                font[key] = saved_font[key]
+            else:
+                font.pop(key, None)
+        if not font:
+            if "font" not in saved:
+                defaults.pop("font")
+            else:
+                defaults["font"] = saved["font"]
+        if not defaults and "defaults" not in original:
+            profiles.pop("defaults")
+        patched = patch_jsonc_object(raw, {"profiles": profiles}, expected_dict=current, recursive=True)
+        if patched != raw:
+            atomic_write_text(self.settings_path, patched)
+        restored = loads_jsonc(self.settings_path.read_text(encoding="utf-8")) == current
+        return AdapterResult(self.target, "ok" if restored else "failed", patched != raw, restored,
+                             "Terminal font restored" if restored else "Terminal font restoration failed")
+
     def rollback(self, backup_dir: Path, metadata: Mapping[str, Any] | None = None) -> AdapterResult:
         backup = backup_dir / "terminal-settings.json"
         if not backup.is_file():
             return AdapterResult(self.target, "failed", False, False, "Terminal backup not found")
         try:
+            managed = read_managed_scope(backup_dir / "terminal-managed.json", metadata) or self._last_managed
+            if managed is not None and not managed["color"]:
+                return self._restore_font(backup, managed["font_keys"])
             with backup.open("r", encoding="utf-8", newline="") as handle:
                 atomic_write_text(self.settings_path, handle.read(), newline="")
             profile_state_path = backup_dir / "powershell-profile-state.json"
@@ -722,5 +847,5 @@ class TerminalAdapter:
                 else:
                     restored = restored and not self._profile_path.exists()
             return AdapterResult(self.target, "ok" if restored else "failed", True, restored, "Terminal settings restored")
-        except (OSError, ValueError, json.JSONDecodeError) as error:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             return AdapterResult(self.target, "failed", False, False, f"Terminal rollback failed: {error}")

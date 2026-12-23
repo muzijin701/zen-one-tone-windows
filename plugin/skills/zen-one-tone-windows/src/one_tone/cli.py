@@ -27,21 +27,22 @@ from .adapters.antigravity import _generated_values as _antigravity_generated_va
 from .adapters.matlab import _generated_values as _matlab_generated_values
 from .adapters.windows import WindowsDesktopBackend, WindowsRegistryBackend
 from .adapters.chrome import _generated_values as _chrome_generated_values
-from .adapters.codex import _theme_updates
+from .adapters.codex import _generated_values as _codex_generated_values
 from .adapters.github_copilot import _generated_values as _github_copilot_generated_values
 from .adapters.deepseek_harness import DeepSeekHarnessAdapter
+from .adapters.terminal import _generated_values as _terminal_generated_values
 from .adapters.windows import _theme_registry_values
-from .adapters.vscode_family import build_theme_json
+from .adapters.vscode_family import build_theme_json, typography_settings_updates
 from .field_mappings import TERMINAL_APPEARANCE_FIELDS, TERMINAL_FIELD_MAPPINGS
 from .dsh_theme import DSH_BUNDLE_VERSION, DSH_INSTALL, DSH_MODE, theme_tokens
 from .inventory import inventory_groups
 from .palette import mode_independent_surface
 from .plan import (
-    Plan, PlanIntegrityError, copilot_preset_requires_opt_in, copilot_preset_skip_message,
-    create_plan, load_plan, save_plan,
+    Plan, PlanIntegrityError, create_plan, load_plan, save_plan,
 )
 from .storage import json_safe
-from .transaction import TransactionStatus, TransactionStore, apply_plan, verify_plan
+from .transaction import TransactionStatus, TransactionStore, apply_plan, detect_target, verify_plan
+from .typography import VALID_ANTIGRAVITY_FONTS, parse_display_scale_args, target_has_typography_work
 
 DEFAULT_TARGETS = (
     "windows", "terminal", "vscode", "trae", "antigravity-ide", "chatgpt-app",
@@ -53,22 +54,59 @@ def _default_runtime_dir() -> Path:
     return Path(__file__).resolve().parents[2] / ".one-tone"
 
 
+def _add_appearance_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--seed-color", default=None, help="optional #RRGGBB seed color for theme palettes")
+    parser.add_argument("--sans-font", default=None, help="UI/prose sans-serif font family")
+    parser.add_argument("--mono-font", default=None, help="code/terminal monospace font family")
+    parser.add_argument("--serif-font", default=None, help="optional serif font family (e.g. Chrome)")
+    parser.add_argument("--ui-font-size", type=int, default=None, help="UI/prose font size in px (8-72)")
+    parser.add_argument("--code-font-size", type=int, default=None, help="code/terminal font size in px (8-72)")
+    parser.add_argument("--windows-text-scale", type=int, default=None, help="Windows accessibility text scale %% (100-225)")
+    parser.add_argument(
+        "--display-scale",
+        action="append",
+        default=None,
+        help="Windows display DPI scale %% (e.g. 125 or MonitorName=125; repeatable)",
+    )
+    parser.add_argument(
+        "--antigravity-font",
+        choices=VALID_ANTIGRAVITY_FONTS,
+        default=None,
+        help="Antigravity built-in discrete font preset (system, inter, google-sans)",
+    )
+    parser.add_argument("--copilot-ui-scale", type=int, default=None, help="GitHub Copilot UI font scale %% (50-200)")
+    parser.add_argument("--copilot-code-scale", type=int, default=None, help="GitHub Copilot code font scale %% (50-200)")
+    parser.add_argument(
+        "--targets",
+        default=",".join(DEFAULT_TARGETS),
+        help="comma-separated target names (default: all supported targets)",
+    )
+
+
+def _typography_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    raw: dict[str, Any] = {}
+    for attr in (
+        "sans_font", "mono_font", "serif_font",
+        "ui_font_size", "code_font_size",
+        "windows_text_scale", "antigravity_font",
+        "copilot_ui_scale", "copilot_code_scale",
+    ):
+        value = getattr(args, attr, None)
+        if value is not None:
+            raw[attr] = value
+    display_scales = parse_display_scale_args(getattr(args, "display_scale", None))
+    if display_scales:
+        raw["display_scales"] = display_scales
+    return raw
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="one-tone")
     commands = parser.add_subparsers(dest="command", required=True)
     runtime_dir = _default_runtime_dir()
 
     preview = commands.add_parser("preview", help="generate a Plan without changing targets")
-    preview.add_argument("seed_color")
-    preview.add_argument(
-        "--targets",
-        default=",".join(DEFAULT_TARGETS),
-        help="comma-separated target names (default: all supported targets)",
-    )
-    preview.add_argument(
-        "--allow-distant-copilot-preset", action="store_true",
-        help="allow the closest Copilot preset even if Preview reports a large color deviation",
-    )
+    _add_appearance_options(preview)
     preview.add_argument("--plans-dir", type=Path, default=runtime_dir / "plans")
     preview.add_argument("--transactions-dir", type=Path, default=runtime_dir / "transactions")
     preview.add_argument("--state-dir", type=Path, default=runtime_dir / "state")
@@ -90,12 +128,7 @@ def _build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--output", choices=("human", "json"), default="human")
 
     sync = commands.add_parser("sync", help="run Preview, Apply, and Verify in one step")
-    sync.add_argument("seed_color")
-    sync.add_argument(
-        "--targets",
-        default=",".join(DEFAULT_TARGETS),
-        help="comma-separated target names (default: all supported targets)",
-    )
+    _add_appearance_options(sync)
     sync.add_argument("--plans-dir", type=Path, default=runtime_dir / "plans")
     sync.add_argument("--transactions-dir", type=Path, default=runtime_dir / "transactions")
     sync.add_argument("--state-dir", type=Path, default=runtime_dir / "state")
@@ -303,8 +336,6 @@ def build_target_adapters(targets, state_dir: Path, target_instances: dict[str, 
             )
         elif target == "vscode":
             registry[target] = VSCodeFamilyAdapter(vscode_spec, app_mode=app_mode)
-        elif target == "cursor":
-            registry[target] = UnsupportedAdapter(target)
         elif target == "trae":
             registry[target] = VSCodeFamilyAdapter(trae_spec, app_mode=app_mode)
         elif target == "antigravity-ide":
@@ -341,46 +372,61 @@ def build_target_adapters(targets, state_dir: Path, target_instances: dict[str, 
 
 
 def _preview_values(plan: Plan, target: str) -> dict[str, Any]:
-    values = {}
-    for mode in ("light", "dark"):
-        palette = plan.palette_for(mode)
+    values: dict[str, Any] = {}
+    modes = ("light", "dark") if plan.has_color else ("dark",)
+    for mode in modes:
         if target in {"vscode", "trae", "antigravity-ide"}:
-            generated = build_theme_json(plan, "One Tone", mode, baseline=plan.target_instances.get(target, {}).get("color_baseline", ""))["colors"]
+            generated: dict[str, Any] = {}
+            if plan.has_color:
+                generated.update(build_theme_json(plan, "One Tone", mode, baseline=plan.target_instances.get(target, {}).get("color_baseline", ""))["colors"])
+            generated.update(typography_settings_updates(plan))
         elif target == "chrome":
             generated = _chrome_generated_values(plan)
         elif target == "github-copilot":
             generated = _github_copilot_generated_values(plan)
         elif target == "deepseek-harness":
-            generated = {
-                **{name: pair[mode] for name, pair in theme_tokens(plan).items()},
-                DSH_MODE: "system",
-                DSH_INSTALL: DSH_BUNDLE_VERSION,
-            }
+            tokens = theme_tokens(plan)
+            generated = {name: pair[mode] for name, pair in tokens.items()}
+            generated[DSH_INSTALL] = DSH_BUNDLE_VERSION
+            if plan.has_color:
+                generated[DSH_MODE] = "system"
         elif target == "chatgpt-app":
-            generated = {f"{table.removeprefix('desktop.')}.{key}": value for table, entries in _theme_updates(plan.palettes).items() for key, value in entries.items()}
-            generated["appearanceTheme"] = "system"
+            generated = _codex_generated_values(plan)
         elif target == "antigravity":
             generated = _antigravity_generated_values(plan)
         elif target == "matlab":
             generated = _matlab_generated_values(plan)
         elif target == "terminal":
-            generated = {mapping.field: palette[mapping.palette_key] for mapping in TERMINAL_FIELD_MAPPINGS}
-            generated.update({name: value for name, (value, _) in TERMINAL_APPEARANCE_FIELDS.items() if value is not None})
-            generated["window.applicationTheme"] = mode
+            if plan.has_color:
+                palette = plan.palette_for(mode)
+                generated = {mapping.field: palette[mapping.palette_key] for mapping in TERMINAL_FIELD_MAPPINGS}
+                generated.update({name: value for name, (value, _) in TERMINAL_APPEARANCE_FIELDS.items() if value is not None})
+                generated["window.applicationTheme"] = mode
+                generated.update({k: v for k, v in _terminal_generated_values(plan).items() if k.startswith("profile.font.")})
+            else:
+                generated = _terminal_generated_values(plan)
         elif target == "windows":
-            generated = {**_theme_registry_values(plan), "wallpaper": {"color": mode_independent_surface(plan.seed_color)}}
+            generated = dict(_theme_registry_values(plan))
+            if plan.has_color and plan.seed_color is not None:
+                generated["wallpaper"] = {"color": mode_independent_surface(plan.seed_color)}
+            if plan.has_typography and plan.typography.get("display_scales"):
+                generated["display.scales"] = dict(plan.typography["display_scales"])
         else:
             generated = {}
         for name, value in generated.items():
             if plan.field_capabilities.get(target, {}).get(name) == "supported":
-                values.setdefault(name, {})[mode] = value
+                if plan.has_color:
+                    values.setdefault(name, {})[mode] = value
+                else:
+                    values[name] = value
     return values
 
 
 def _preview(args: argparse.Namespace) -> int:
     targets = _target_names(args.targets)
+    typography = _typography_from_args(args)
     adapters = build_target_adapters(targets, args.state_dir)
-    detected = {target: adapter.detect() for target, adapter in adapters.items()}
+    detected = {target: detect_target(adapter, has_color=args.seed_color is not None) for target, adapter in adapters.items()}
     target_instances = {
         target: adapter.target_instance()
         for target, adapter in adapters.items()
@@ -389,22 +435,26 @@ def _preview(args: argparse.Namespace) -> int:
     for target, result in detected.items():
         if result.status == "skipped":
             target_instances[target] = {"status": "skipped", "reason": result.message}
+        elif args.seed_color is None and not target_has_typography_work(target, typography):
+            detected[target] = replace(
+                result,
+                status="skipped",
+                verified=False,
+                message=f"no requested typography or scaling fields apply to {target}",
+            )
     plan = create_plan(
         args.seed_color, targets, target_instances=target_instances,
-        allow_distant_copilot_preset=args.allow_distant_copilot_preset,
+        typography=typography,
     )
-    if detected.get("github-copilot") and plan.target_instances["github-copilot"].get("preset_name"):
+    if plan.has_color and detected.get("github-copilot") and plan.target_instances["github-copilot"].get("preset_name"):
         result = detected["github-copilot"]
         instance = plan.target_instances["github-copilot"]
-        skip = copilot_preset_requires_opt_in(plan)
         detected["github-copilot"] = replace(
-            result, status="skipped" if skip else result.status,
-            message=copilot_preset_skip_message(plan) if skip else (
+            result,
+            message=(
                 f"Closest GitHub Copilot preset: {instance['preset_name']!r} "
                 f"(mean OKLab distance {instance['preset_score']:.3f}); approximate, rendering untested"
             ),
-            verified=False if skip else result.verified,
-            requires_user_action=skip,
             metadata={**result.metadata, "target_instance": instance},
         )
     path = save_plan(plan, args.plans_dir)
@@ -415,6 +465,7 @@ def _preview(args: argparse.Namespace) -> int:
             "status": "ok",
             "plan_id": plan.id,
             "mode_palettes": plan.palettes,
+            "typography": plan.typography,
             "field_capabilities": plan.field_capabilities,
             "appearance_policy": plan.appearance_policy,
             "target_instances": plan.target_instances,
@@ -449,8 +500,8 @@ def _preview(args: argparse.Namespace) -> int:
     for target, result in detected.items():
         print(f"- {target}: {result.status} — {result.message}")
     print("Validation:")
-    print("- Appearance policy: solid Windows/Terminal/ChatGPT windows; preserve fonts and Windows modes; Chrome follows system Light/Dark via native Preferences")
-    print("- Contrast: PASS")
+    print("- Appearance policy: decoupled color, typography, and non-admin scaling; Chrome never mutates cloud sync toggles")
+    print("- Contrast: PASS" if plan.has_color else "- Typography/Scaling: PASS")
     print("- Appearance safety: PASS")
     print("Field regions:")
     for target in plan.targets:
@@ -496,8 +547,9 @@ def _rollback(args: argparse.Namespace) -> int:
 
 def _sync(args: argparse.Namespace) -> int:
     targets = _target_names(args.targets)
+    typography = _typography_from_args(args)
     preview_adapters = build_target_adapters(targets, args.state_dir)
-    detected = {target: adapter.detect() for target, adapter in preview_adapters.items()}
+    detected = {target: detect_target(adapter, has_color=args.seed_color is not None) for target, adapter in preview_adapters.items()}
     target_instances = {
         target: adapter.target_instance()
         for target, adapter in preview_adapters.items()
@@ -506,7 +558,7 @@ def _sync(args: argparse.Namespace) -> int:
     for target, result in detected.items():
         if result.status == "skipped":
             target_instances[target] = {"status": "skipped", "reason": result.message}
-    plan = create_plan(args.seed_color, targets, target_instances=target_instances)
+    plan = create_plan(args.seed_color, targets, target_instances=target_instances, typography=typography)
     save_plan(plan, args.plans_dir)
     apply_adapters = build_target_adapters(plan.targets, args.state_dir, plan.target_instances)
     store = TransactionStore(args.transactions_dir)

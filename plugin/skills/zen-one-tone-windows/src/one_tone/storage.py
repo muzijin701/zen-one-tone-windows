@@ -277,6 +277,29 @@ def _detect_property_indent(text: str, props: list[tuple[str, int, int, int, int
     return prefix if prefix and prefix.strip() == "" else (" " * indent)
 
 
+def _patch_jsonc_value(raw: str, value: Any, base_indent: str, indent: int) -> str:
+    """Keep comments inside changed objects and stable-length arrays (Terminal profiles)."""
+    old = loads_jsonc(raw)
+    if _strict_json_equal(old, value):
+        return raw
+    if isinstance(old, dict) and isinstance(value, dict):
+        changes = {k: v for k, v in value.items() if k not in old or not _strict_json_equal(old[k], v)}
+        return patch_jsonc_object(raw, changes, old.keys() - value.keys(), expected_dict=value,
+                                  indent=indent, recursive=True).removesuffix("\n")
+    if isinstance(old, list) and isinstance(value, list) and len(old) == len(value):
+        pieces = []
+        pos = 1
+        last = 0
+        for item in value:
+            start = _skip_ws_and_comments(raw, pos)
+            end = _scan_value_end(raw, start)
+            pieces.extend((raw[last:start], _patch_jsonc_value(raw[start:end], item, base_indent, indent)))
+            last = end
+            pos = _skip_ws_and_comments(raw, end) + 1
+        return "".join((*pieces, raw[last:]))
+    return _format_json_value(value, base_indent, indent)
+
+
 def patch_jsonc_object(
     original_text: str,
     updates: Mapping[str, Any],
@@ -284,6 +307,7 @@ def patch_jsonc_object(
     *,
     expected_dict: Mapping[str, Any] | None = None,
     indent: int = 2,
+    recursive: bool = False,
 ) -> str:
     """Update/insert/remove top-level JSONC keys while preserving comments, falling back safely."""
     bom = "\ufeff" if original_text.startswith("\ufeff") else ""
@@ -320,7 +344,11 @@ def patch_jsonc_object(
                 line_start = max(body.rfind("\n", 0, key_start), body.rfind("\r", 0, key_start)) + 1
                 line_prefix = body[line_start:key_start]
                 base_indent = line_prefix if line_prefix.strip() == "" else prop_indent
-                edits.append((val_start, val_end, _format_json_value(updates[key], base_indent, indent)))
+                replacement = (
+                    _patch_jsonc_value(body[val_start:val_end], updates[key], base_indent, indent)
+                    if recursive else _format_json_value(updates[key], base_indent, indent)
+                )
+                edits.append((val_start, val_end, replacement))
                 kept_props.append(prop)
             elif key in removal_set:
                 del_start = key_start
@@ -363,7 +391,8 @@ def patch_jsonc_object(
             edits.append((last_comma, last_comma + 1, ""))
 
         patched = body
-        for start, end, replacement in sorted(edits, key=lambda item: (item[0], item[1]), reverse=True):
+        # At a shared insertion point add the property first, then its leading comma.
+        for start, end, replacement in sorted(reversed(edits), key=lambda item: (item[0], item[1]), reverse=True):
             patched = patched[:start] + replacement + patched[end:]
         if patched and not patched.endswith("\n"):
             patched += "\n"

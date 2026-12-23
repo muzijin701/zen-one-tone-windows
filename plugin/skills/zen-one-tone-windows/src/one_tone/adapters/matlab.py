@@ -16,7 +16,17 @@ from ..inventory import inventory_groups, inventory_report
 from ..palette import _oklch_color, _oklch_components, contrast_ratio, parse_hex_color
 from ..plan import Plan
 from ..storage import atomic_write_text
-from .base import AdapterResult, close_windows_process, create_kernel32, field_capabilities, probe_windows_process, verify_unredirected_path
+from ..typography import px_to_pt_int
+from .base import (
+    AdapterResult,
+    close_windows_process,
+    create_kernel32,
+    plan_capabilities,
+    probe_windows_process,
+    read_managed_scope,
+    verify_unredirected_path,
+    write_managed_scope,
+)
 
 try:
     import winreg
@@ -42,6 +52,9 @@ _COMMANDWINDOW_GROUP = "/settingstree/matlab/colors/commandwindow"
 _PROGRAMMINGTOOLS_GROUP = "/settingstree/matlab/colors/programmingtools"
 _DISPLAYSETTINGS_GROUP = "/settingstree/matlab/editor/displaysettings"
 _LINELIMIT_GROUP = "/settingstree/matlab/editor/displaysettings/linelimit"
+_CODEFONT_GROUP = "/settingstree/matlab/fonts/codefont"
+_EDITOR_CODE_FONT_GROUP = "/settingstree/matlab/fonts/editor/code"
+_EDITOR_NORMAL_FONT_GROUP = "/settingstree/matlab/fonts/editor/normal"
 
 _DESKTOP_COLOR_ROLES: tuple[tuple[str, str], ...] = (
     ("BackgroundColor", "surface"),
@@ -146,7 +159,18 @@ _MANAGED_GROUP_KEYS: dict[str, tuple[str, ...]] = {
     ),
     _DISPLAYSETTINGS_GROUP: ("HighlightCurrentLineColor",),
     _LINELIMIT_GROUP: ("LineColor",),
+    _CODEFONT_GROUP: ("Name", "Size"),
+    _EDITOR_CODE_FONT_GROUP: ("Name", "Size"),
+    _EDITOR_NORMAL_FONT_GROUP: ("Name", "Size"),
 }
+_COLOR_MANAGED_GROUPS: tuple[str, ...] = (
+    _APPEARANCE_GROUP,
+    _COLORS_GROUP,
+    _COMMANDWINDOW_GROUP,
+    _PROGRAMMINGTOOLS_GROUP,
+    _DISPLAYSETTINGS_GROUP,
+    _LINELIMIT_GROUP,
+)
 
 _JSON_MAP_MANAGED_KEYS: dict[str, tuple[str, ...]] = {
     "DesktopColors": tuple(key for key, _ in _DESKTOP_COLOR_ROLES),
@@ -160,6 +184,9 @@ _GROUP_VISIBILITY: dict[str, bool] = {
     _PROGRAMMINGTOOLS_GROUP: True,
     _DISPLAYSETTINGS_GROUP: True,
     _LINELIMIT_GROUP: True,
+    _CODEFONT_GROUP: True,
+    _EDITOR_CODE_FONT_GROUP: True,
+    _EDITOR_NORMAL_FONT_GROUP: True,
 }
 
 
@@ -305,6 +332,46 @@ def _decode_rgb_value(raw: Any) -> list[int] | None:
     return None
 
 
+def _decode_int32_scalar(raw: Any) -> int | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if (
+        isinstance(parsed, dict)
+        and parsed.get("mwtype") == "int32"
+        and parsed.get("mwsize") == [1, 1]
+        and isinstance(parsed.get("mwdata"), list)
+        and len(parsed["mwdata"]) == 1
+        and isinstance(parsed["mwdata"][0], int)
+        and not isinstance(parsed["mwdata"][0], bool)
+    ):
+        return int(parsed["mwdata"][0])
+    return None
+
+
+def _encode_int32_scalar(value: int) -> str:
+    return json.dumps({"mwdata": [int(value)], "mwsize": [1, 1], "mwtype": "int32"}, separators=(",", ":"))
+
+
+def _decode_plain_int(raw: Any) -> int | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(parsed, int) and not isinstance(parsed, bool):
+        return int(parsed)
+    return None
+
+
+def _encode_plain_int(value: int) -> str:
+    return str(int(value))
+
+
 def _parse_and_validate_manifest(
     manifest_bytes: bytes,
     archive_names: set[str],
@@ -391,6 +458,7 @@ def _read_and_validate_group_doc(
             expected_is_vector = not (
                 (group_path == _APPEARANCE_GROUP and name == "MATLABTheme")
                 or (group_path == _COLORS_GROUP and name in _JSON_MAP_MANAGED_KEYS)
+                or (group_path in {_CODEFONT_GROUP, _EDITOR_CODE_FONT_GROUP, _EDITOR_NORMAL_FONT_GROUP})
             )
             is_vector = item.get("isVector")
             # R2026a also stores these mirrors with a scalar flag and an int32 RGB payload.
@@ -407,9 +475,17 @@ def _read_and_validate_group_doc(
                     ok_map, _ = _parse_json_map_strict(item.get("value"))
                     if not ok_map:
                         return False, None, {}, f"Corrupted JSON color map in {group_path}.{name}"
-                elif group_path == _APPEARANCE_GROUP and name == "MATLABTheme":
+                elif (group_path == _APPEARANCE_GROUP and name == "MATLABTheme") or (
+                    group_path in {_CODEFONT_GROUP, _EDITOR_CODE_FONT_GROUP, _EDITOR_NORMAL_FONT_GROUP} and name == "Name"
+                ):
                     if _decode_str_value(item.get("value")) is None:
                         return False, None, {}, f"Corrupted string setting in {group_path}.{name}"
+                elif group_path == _CODEFONT_GROUP and name == "Size":
+                    if _decode_int32_scalar(item.get("value")) is None:
+                        return False, None, {}, f"Corrupted int32 scalar setting in {group_path}.{name}"
+                elif group_path in {_EDITOR_CODE_FONT_GROUP, _EDITOR_NORMAL_FONT_GROUP} and name == "Size":
+                    if _decode_plain_int(item.get("value")) is None:
+                        return False, None, {}, f"Corrupted integer scalar setting in {group_path}.{name}"
                 elif expected_is_vector:
                     if _decode_rgb_value(item.get("value")) is None:
                         return False, None, {}, f"Corrupted RGB vector setting in {group_path}.{name}"
@@ -682,22 +758,35 @@ def _rgb_list(hex_color: str) -> list[int]:
 
 
 def _generated_values(plan: Plan) -> dict[str, Any]:
-    values: dict[str, Any] = {
-        "matlab.appearance.MATLABTheme": "System",
-    }
-    mode_syntax: dict[str, dict[str, str]] = {}
-    for mode in ("light", "dark"):
-        desktop, syntax = _matlab_mode_colors(plan.palette_for(mode), mode)
-        mode_syntax[mode] = syntax
-        for key, value in desktop.items():
-            values[f"matlab.colors.DesktopColors.{mode}.{key}"] = value
-        for key, value in syntax.items():
-            values[f"matlab.colors.SyntaxHighlightingColors.{mode}.{key}"] = value
-    light_syntax = mode_syntax["light"]
-    for group_path, _, keys in _LIGHT_RGB_MIRROR_GROUPS:
-        prefix = group_path.removeprefix("/settingstree/").replace("/", ".")
-        for key in keys:
-            values[f"{prefix}.{key}"] = _rgb_list(light_syntax[key])
+    values: dict[str, Any] = {}
+    if plan.has_color:
+        values["matlab.appearance.MATLABTheme"] = "System"
+        mode_syntax: dict[str, dict[str, str]] = {}
+        for mode in ("light", "dark"):
+            desktop, syntax = _matlab_mode_colors(plan.palette_for(mode), mode)
+            mode_syntax[mode] = syntax
+            for key, value in desktop.items():
+                values[f"matlab.colors.DesktopColors.{mode}.{key}"] = value
+            for key, value in syntax.items():
+                values[f"matlab.colors.SyntaxHighlightingColors.{mode}.{key}"] = value
+        light_syntax = mode_syntax["light"]
+        for group_path, _, keys in _LIGHT_RGB_MIRROR_GROUPS:
+            prefix = group_path.removeprefix("/settingstree/").replace("/", ".")
+            for key in keys:
+                values[f"{prefix}.{key}"] = _rgb_list(light_syntax[key])
+    if plan.has_typography:
+        if plan.typography.get("mono_font"):
+            mono = str(plan.typography["mono_font"])
+            values["matlab.fonts.codefont.Name"] = mono
+            values["matlab.fonts.editor.code.Name"] = mono
+        if plan.typography.get("code_font_size") is not None:
+            code_pt = px_to_pt_int(int(plan.typography["code_font_size"]))
+            values["matlab.fonts.codefont.Size"] = code_pt
+            values["matlab.fonts.editor.code.Size"] = code_pt
+        if plan.typography.get("sans_font"):
+            values["matlab.fonts.editor.normal.Name"] = str(plan.typography["sans_font"])
+        if plan.typography.get("ui_font_size") is not None:
+            values["matlab.fonts.editor.normal.Size"] = px_to_pt_int(int(plan.typography["ui_font_size"]))
     return values
 
 
@@ -902,6 +991,7 @@ def _restore_json_map_item(
 
 
 class MatlabAdapter:
+    uses_managed_scope = True
     target = "matlab"
 
     def __init__(
@@ -1100,10 +1190,7 @@ class MatlabAdapter:
         *,
         target_instance: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        statuses = {
-            name: status if capability == "supported" else capability
-            for name, capability in field_capabilities(self.target).items()
-        }
+        statuses = plan_capabilities(self.target, plan, status)
         values = _generated_values(plan) if plan else {}
         return {
             "field_capabilities": statuses,
@@ -1286,69 +1373,76 @@ class MatlabAdapter:
                     version=MATLAB_MLSETTINGS_SCHEMA_V1,
                     metadata={"aborted_before_write": True},
                 )
+        want_code_name = bool(plan.has_typography and plan.typography.get("mono_font"))
+        want_code_size = bool(plan.has_typography and plan.typography.get("code_font_size") is not None)
+        want_normal_name = bool(plan.has_typography and plan.typography.get("sans_font"))
+        want_normal_size = bool(plan.has_typography and plan.typography.get("ui_font_size") is not None)
+        if not (plan.has_color or want_code_name or want_code_size or want_normal_name or want_normal_size):
+            return AdapterResult(self.target, "skipped", False, False, "MATLAB has no applicable fields for this Plan", version=MATLAB_MLSETTINGS_SCHEMA_V1)
         replaced = False
         try:
-            ok_colors, _, existing_colors, colors_err = _read_and_validate_group_doc(entries, _COLORS_GROUP)
-            if not ok_colors:
-                return AdapterResult(
-                    self.target,
-                    "failed",
-                    False,
-                    False,
-                    f"MATLAB apply aborted: {colors_err}",
-                    version=MATLAB_MLSETTINGS_SCHEMA_V1,
-                    metadata={"aborted_before_write": True},
-                )
-
-            desktop_map: dict[str, Any] = {}
-            existing_desktop_item = _active_setting_item(existing_colors, "DesktopColors", expected_is_vector=False)
-            if existing_desktop_item is not None:
-                ok_map, decoded = _parse_json_map_strict(existing_desktop_item.get("value"))
-                if not ok_map:
+            group_updates: dict[str, dict[str, dict[str, Any]]] = {}
+            if plan.has_color:
+                ok_colors, _, existing_colors, colors_err = _read_and_validate_group_doc(entries, _COLORS_GROUP)
+                if not ok_colors:
                     return AdapterResult(
                         self.target,
                         "failed",
                         False,
                         False,
-                        "MATLAB apply aborted: corrupted DesktopColors",
+                        f"MATLAB apply aborted: {colors_err}",
                         version=MATLAB_MLSETTINGS_SCHEMA_V1,
                         metadata={"aborted_before_write": True},
                     )
-                desktop_map = decoded
 
-            syntax_map: dict[str, Any] = {}
-            existing_syntax_item = _active_setting_item(existing_colors, "SyntaxHighlightingColors", expected_is_vector=False)
-            if existing_syntax_item is not None:
-                ok_map, decoded = _parse_json_map_strict(existing_syntax_item.get("value"))
-                if not ok_map:
-                    return AdapterResult(
-                        self.target,
-                        "failed",
-                        False,
-                        False,
-                        "MATLAB apply aborted: corrupted SyntaxHighlightingColors",
-                        version=MATLAB_MLSETTINGS_SCHEMA_V1,
-                        metadata={"aborted_before_write": True},
-                    )
-                syntax_map = decoded
+                desktop_map: dict[str, Any] = {}
+                existing_desktop_item = _active_setting_item(existing_colors, "DesktopColors", expected_is_vector=False)
+                if existing_desktop_item is not None:
+                    ok_map, decoded = _parse_json_map_strict(existing_desktop_item.get("value"))
+                    if not ok_map:
+                        return AdapterResult(
+                            self.target,
+                            "failed",
+                            False,
+                            False,
+                            "MATLAB apply aborted: corrupted DesktopColors",
+                            version=MATLAB_MLSETTINGS_SCHEMA_V1,
+                            metadata={"aborted_before_write": True},
+                        )
+                    desktop_map = decoded
 
-            mode_syntax: dict[str, dict[str, str]] = {}
-            for mode in ("light", "dark"):
-                mode_desktop, mode_syntax_colors = _matlab_mode_colors(plan.palette_for(mode), mode)
-                mode_syntax[mode] = mode_syntax_colors
-                desktop_mode = dict(desktop_map.get(mode) or {})
-                desktop_mode.update(mode_desktop)
-                desktop_map[mode] = desktop_mode
+                syntax_map: dict[str, Any] = {}
+                existing_syntax_item = _active_setting_item(existing_colors, "SyntaxHighlightingColors", expected_is_vector=False)
+                if existing_syntax_item is not None:
+                    ok_map, decoded = _parse_json_map_strict(existing_syntax_item.get("value"))
+                    if not ok_map:
+                        return AdapterResult(
+                            self.target,
+                            "failed",
+                            False,
+                            False,
+                            "MATLAB apply aborted: corrupted SyntaxHighlightingColors",
+                            version=MATLAB_MLSETTINGS_SCHEMA_V1,
+                            metadata={"aborted_before_write": True},
+                        )
+                    syntax_map = decoded
 
-                syntax_mode = dict(syntax_map.get(mode) or {})
-                syntax_mode.update(mode_syntax_colors)
-                syntax_map[mode] = syntax_mode
+                mode_syntax: dict[str, dict[str, str]] = {}
+                for mode in ("light", "dark"):
+                    mode_desktop, mode_syntax_colors = _matlab_mode_colors(plan.palette_for(mode), mode)
+                    mode_syntax[mode] = mode_syntax_colors
+                    desktop_mode = dict(desktop_map.get(mode) or {})
+                    desktop_mode.update(mode_desktop)
+                    desktop_map[mode] = desktop_mode
 
-            group_updates: dict[str, dict[str, dict[str, Any]]] = {
-                _APPEARANCE_GROUP: {
+                    syntax_mode = dict(syntax_map.get(mode) or {})
+                    syntax_mode.update(mode_syntax_colors)
+                    syntax_map[mode] = syntax_mode
+
+                group_updates[_APPEARANCE_GROUP] = {
                     "MATLABTheme": _setting_entry("MATLABTheme", _encode_str_value("System"), visible=False, is_vector=False),
-                },
-                _COLORS_GROUP: {
+                }
+                group_updates[_COLORS_GROUP] = {
                     "DesktopColors": _setting_entry(
                         "DesktopColors",
                         _encode_str_value(json.dumps(desktop_map, separators=(",", ":"))),
@@ -1361,19 +1455,46 @@ class MatlabAdapter:
                         visible=False,
                         is_vector=False,
                     ),
-                },
-            }
+                }
 
-            light_syntax = mode_syntax["light"]
-            for group_path, _, keys in _LIGHT_RGB_MIRROR_GROUPS:
-                target_updates = group_updates.setdefault(group_path, {})
-                for key in keys:
-                    target_updates[key] = _setting_entry(
-                        key,
-                        _encode_rgb_value(_rgb_list(light_syntax[key])),
-                        visible=True,
-                        is_vector=True,
+                light_syntax = mode_syntax["light"]
+                for group_path, _, keys in _LIGHT_RGB_MIRROR_GROUPS:
+                    target_updates = group_updates.setdefault(group_path, {})
+                    for key in keys:
+                        target_updates[key] = _setting_entry(
+                            key,
+                            _encode_rgb_value(_rgb_list(light_syntax[key])),
+                            visible=True,
+                            is_vector=True,
+                        )
+
+            if want_code_name or want_code_size:
+                font_updates = group_updates.setdefault(_CODEFONT_GROUP, {})
+                live_code_updates = group_updates.setdefault(_EDITOR_CODE_FONT_GROUP, {})
+                if want_code_name:
+                    encoded_mono = _encode_str_value(str(plan.typography["mono_font"]))
+                    font_updates["Name"] = _setting_entry("Name", encoded_mono, visible=True, is_vector=False)
+                    live_code_updates["Name"] = _setting_entry("Name", encoded_mono, visible=True, is_vector=False)
+                if want_code_size:
+                    code_pt = px_to_pt_int(int(plan.typography["code_font_size"]))
+                    font_updates["Size"] = _setting_entry("Size", _encode_int32_scalar(code_pt), visible=True, is_vector=False)
+                    live_code_updates["Size"] = _setting_entry("Size", _encode_plain_int(code_pt), visible=True, is_vector=False)
+            if want_normal_name or want_normal_size:
+                live_normal_updates = group_updates.setdefault(_EDITOR_NORMAL_FONT_GROUP, {})
+                if want_normal_name:
+                    live_normal_updates["Name"] = _setting_entry(
+                        "Name", _encode_str_value(str(plan.typography["sans_font"])), visible=True, is_vector=False,
                     )
+                if want_normal_size:
+                    ui_pt = px_to_pt_int(int(plan.typography["ui_font_size"]))
+                    live_normal_updates["Size"] = _setting_entry(
+                        "Size", _encode_plain_int(ui_pt), visible=True, is_vector=False,
+                    )
+
+            managed_groups = {group: sorted(keys.keys()) for group, keys in group_updates.items()}
+            self._last_managed_groups = managed_groups
+            if backup_dir is not None:
+                write_managed_scope(backup_dir / "matlab-managed.json", {"groups": managed_groups})
 
             updated_files: dict[str, bytes] = {}
             for group_path, updates in group_updates.items():
@@ -1422,10 +1543,12 @@ class MatlabAdapter:
             replaced = True
             return AdapterResult(
                 self.target,
-                "partial",
+                "partial" if plan.has_color else "ok",
                 True,
                 False,
-                f"MATLAB {release} desktop colors and System theme applied; Toolstrip/Header chrome unsupported",
+                f"MATLAB {release} desktop colors and System theme applied; Toolstrip/Header chrome unsupported"
+                if plan.has_color
+                else f"MATLAB {release} code font settings applied",
                 version=MATLAB_MLSETTINGS_SCHEMA_V1,
                 metadata=self._metadata(plan, "applied", target_instance=instance),
             )
@@ -1476,67 +1599,128 @@ class MatlabAdapter:
             )
         instance = self._instance_payload(path, release or str(self.release or ""))
 
+        want_code_name = bool(plan.has_typography and plan.typography.get("mono_font"))
+        want_code_size = bool(plan.has_typography and plan.typography.get("code_font_size") is not None)
+        want_normal_name = bool(plan.has_typography and plan.typography.get("sans_font"))
+        want_normal_size = bool(plan.has_typography and plan.typography.get("ui_font_size") is not None)
+        if not (plan.has_color or want_code_name or want_code_size or want_normal_name or want_normal_size):
+            return AdapterResult(self.target, "skipped", False, False, "MATLAB has no applicable fields for this Plan", version=MATLAB_MLSETTINGS_SCHEMA_V1)
+
         mismatches: list[str] = []
-        for group_path in _MANAGED_GROUP_KEYS:
+        checked_groups: list[str] = []
+        if plan.has_color:
+            checked_groups.extend(_COLOR_MANAGED_GROUPS)
+        if want_code_name or want_code_size:
+            checked_groups.extend((_CODEFONT_GROUP, _EDITOR_CODE_FONT_GROUP))
+        if want_normal_name or want_normal_size:
+            checked_groups.append(_EDITOR_NORMAL_FONT_GROUP)
+        for group_path in checked_groups:
             expected_name = f"{group_path}/settings.json"
             expected_content = f"/{_zip_rel_for_group(group_path)}"
             el = manifest_map.get(expected_name)
             if el is None or el.attrib.get("type") != "File" or el.attrib.get("content") != expected_content:
                 mismatches.append(f"manifest:{expected_name}")
 
-        ok_app, _, appearance_items, app_err = _read_and_validate_group_doc(entries, _APPEARANCE_GROUP)
-        if not ok_app:
-            mismatches.append(f"appearance:{app_err}")
-        else:
-            theme_item = _active_setting_item(appearance_items, "MATLABTheme", expected_is_vector=False)
-            if theme_item is None or _decode_str_value(theme_item.get("value")) != "System":
-                mismatches.append("matlab.appearance.MATLABTheme")
+        if plan.has_color:
+            ok_app, _, appearance_items, app_err = _read_and_validate_group_doc(entries, _APPEARANCE_GROUP)
+            if not ok_app:
+                mismatches.append(f"appearance:{app_err}")
+            else:
+                theme_item = _active_setting_item(appearance_items, "MATLABTheme", expected_is_vector=False)
+                if theme_item is None or _decode_str_value(theme_item.get("value")) != "System":
+                    mismatches.append("matlab.appearance.MATLABTheme")
 
-        ok_colors, _, colors_items, colors_err = _read_and_validate_group_doc(entries, _COLORS_GROUP)
-        mode_syntax: dict[str, dict[str, str]] = {}
-        mode_desktop: dict[str, dict[str, str]] = {}
-        for mode in ("light", "dark"):
-            mode_desktop[mode], mode_syntax[mode] = _matlab_mode_colors(plan.palette_for(mode), mode)
-
-        if not ok_colors:
-            mismatches.append(f"colors:{colors_err}")
-        else:
-            desktop_item = _active_setting_item(colors_items, "DesktopColors", expected_is_vector=False)
-            syntax_item = _active_setting_item(colors_items, "SyntaxHighlightingColors", expected_is_vector=False)
-            desktop_ok, desktop_map = _parse_json_map_strict(desktop_item.get("value")) if desktop_item is not None else (False, {})
-            syntax_ok, syntax_map = _parse_json_map_strict(syntax_item.get("value")) if syntax_item is not None else (False, {})
-            if not desktop_ok:
-                mismatches.append("matlab.colors.DesktopColors")
-            if not syntax_ok:
-                mismatches.append("matlab.colors.SyntaxHighlightingColors")
+            ok_colors, _, colors_items, colors_err = _read_and_validate_group_doc(entries, _COLORS_GROUP)
+            mode_syntax: dict[str, dict[str, str]] = {}
+            mode_desktop: dict[str, dict[str, str]] = {}
             for mode in ("light", "dark"):
-                actual_desktop = desktop_map.get(mode) if isinstance(desktop_map.get(mode), dict) else {}
-                for key, expected in mode_desktop[mode].items():
-                    if str(actual_desktop.get(key, "")).lower() != expected:
-                        mismatches.append(f"DesktopColors.{mode}.{key}")
-                actual_syntax = syntax_map.get(mode) if isinstance(syntax_map.get(mode), dict) else {}
-                for key, expected in mode_syntax[mode].items():
-                    if str(actual_syntax.get(key, "")).lower() != expected:
-                        mismatches.append(f"SyntaxHighlightingColors.{mode}.{key}")
+                mode_desktop[mode], mode_syntax[mode] = _matlab_mode_colors(plan.palette_for(mode), mode)
 
-        light_syntax = mode_syntax["light"]
-        for group_path, _, keys in _LIGHT_RGB_MIRROR_GROUPS:
-            ok_group, _, items, group_err = _read_and_validate_group_doc(entries, group_path)
-            if not ok_group:
-                mismatches.append(f"{group_path}:{group_err}")
-                continue
-            for key in keys:
-                item = items.get(key)
-                if item is None or item.get("hasValue") is not True or _decode_rgb_value(item.get("value")) != _rgb_list(light_syntax[key]):
-                    mismatches.append(f"{group_path}.{key}")
+            if not ok_colors:
+                mismatches.append(f"colors:{colors_err}")
+            else:
+                desktop_item = _active_setting_item(colors_items, "DesktopColors", expected_is_vector=False)
+                syntax_item = _active_setting_item(colors_items, "SyntaxHighlightingColors", expected_is_vector=False)
+                desktop_ok, desktop_map = _parse_json_map_strict(desktop_item.get("value")) if desktop_item is not None else (False, {})
+                syntax_ok, syntax_map = _parse_json_map_strict(syntax_item.get("value")) if syntax_item is not None else (False, {})
+                if not desktop_ok:
+                    mismatches.append("matlab.colors.DesktopColors")
+                if not syntax_ok:
+                    mismatches.append("matlab.colors.SyntaxHighlightingColors")
+                for mode in ("light", "dark"):
+                    actual_desktop = desktop_map.get(mode) if isinstance(desktop_map.get(mode), dict) else {}
+                    for key, expected in mode_desktop[mode].items():
+                        if str(actual_desktop.get(key, "")).lower() != expected:
+                            mismatches.append(f"DesktopColors.{mode}.{key}")
+                    actual_syntax = syntax_map.get(mode) if isinstance(syntax_map.get(mode), dict) else {}
+                    for key, expected in mode_syntax[mode].items():
+                        if str(actual_syntax.get(key, "")).lower() != expected:
+                            mismatches.append(f"SyntaxHighlightingColors.{mode}.{key}")
+
+            light_syntax = mode_syntax["light"]
+            for group_path, _, keys in _LIGHT_RGB_MIRROR_GROUPS:
+                ok_group, _, items, group_err = _read_and_validate_group_doc(entries, group_path)
+                if not ok_group:
+                    mismatches.append(f"{group_path}:{group_err}")
+                    continue
+                for key in keys:
+                    item = items.get(key)
+                    if item is None or item.get("hasValue") is not True or _decode_rgb_value(item.get("value")) != _rgb_list(light_syntax[key]):
+                        mismatches.append(f"{group_path}.{key}")
+
+        if want_code_name or want_code_size:
+            expected_code_pt = px_to_pt_int(int(plan.typography["code_font_size"])) if want_code_size else None
+            ok_font, _, font_items, font_err = _read_and_validate_group_doc(entries, _CODEFONT_GROUP)
+            if not ok_font:
+                mismatches.append(f"codefont:{font_err}")
+            else:
+                if want_code_name:
+                    item = _active_setting_item(font_items, "Name", expected_is_vector=False)
+                    if item is None or _decode_str_value(item.get("value")) != str(plan.typography["mono_font"]):
+                        mismatches.append("matlab.fonts.codefont.Name")
+                if expected_code_pt is not None:
+                    item = _active_setting_item(font_items, "Size", expected_is_vector=False)
+                    if item is None or _decode_int32_scalar(item.get("value")) != expected_code_pt:
+                        mismatches.append("matlab.fonts.codefont.Size")
+            ok_lc, _, lc_items, lc_err = _read_and_validate_group_doc(entries, _EDITOR_CODE_FONT_GROUP)
+            if not ok_lc:
+                mismatches.append(f"editor.code:{lc_err}")
+            else:
+                if want_code_name:
+                    item = _active_setting_item(lc_items, "Name", expected_is_vector=False)
+                    if item is None or _decode_str_value(item.get("value")) != str(plan.typography["mono_font"]):
+                        mismatches.append("matlab.fonts.editor.code.Name")
+                if expected_code_pt is not None:
+                    item = _active_setting_item(lc_items, "Size", expected_is_vector=False)
+                    if item is None or _decode_plain_int(item.get("value")) != expected_code_pt:
+                        mismatches.append("matlab.fonts.editor.code.Size")
+        if want_normal_name or want_normal_size:
+            expected_ui_pt = px_to_pt_int(int(plan.typography["ui_font_size"])) if want_normal_size else None
+            ok_ln, _, ln_items, ln_err = _read_and_validate_group_doc(entries, _EDITOR_NORMAL_FONT_GROUP)
+            if not ok_ln:
+                mismatches.append(f"editor.normal:{ln_err}")
+            else:
+                if want_normal_name:
+                    item = _active_setting_item(ln_items, "Name", expected_is_vector=False)
+                    if item is None or _decode_str_value(item.get("value")) != str(plan.typography["sans_font"]):
+                        mismatches.append("matlab.fonts.editor.normal.Name")
+                if expected_ui_pt is not None:
+                    item = _active_setting_item(ln_items, "Size", expected_is_vector=False)
+                    if item is None or _decode_plain_int(item.get("value")) != expected_ui_pt:
+                        mismatches.append("matlab.fonts.editor.normal.Size")
 
         verified = not mismatches
+        status = ("partial" if plan.has_color else "ok") if verified else "failed"
         return AdapterResult(
             self.target,
-            "partial" if verified else "failed",
+            status,
             False,
             verified,
-            f"MATLAB {release} desktop colors verified; Toolstrip/Header chrome unsupported; rendering untested"
+            (
+                f"MATLAB {release} desktop colors verified; Toolstrip/Header chrome unsupported; rendering untested"
+                if plan.has_color
+                else f"MATLAB {release} code font settings verified; rendering untested"
+            )
             if verified
             else f"MATLAB settings mismatch ({', '.join(mismatches[:5])}); rendering untested",
             version=MATLAB_MLSETTINGS_SCHEMA_V1,
@@ -1544,6 +1728,10 @@ class MatlabAdapter:
         )
 
     def rollback(self, backup_dir: Path, metadata: Mapping[str, Any] | None = None) -> AdapterResult:
+        try:
+            managed = read_managed_scope(backup_dir / "matlab-managed.json", metadata)
+        except (OSError, ValueError) as error:
+            return AdapterResult(self.target, "failed", False, False, str(error))
         blocked, block_reason, _ = self._ensure_process_stopped()
         if blocked:
             return AdapterResult(
@@ -1611,6 +1799,25 @@ class MatlabAdapter:
         groups_state = state.get("groups")
         if not isinstance(groups_state, dict):
             return AdapterResult(self.target, "failed", False, False, "MATLAB backup state is missing group snapshots", version=MATLAB_MLSETTINGS_SCHEMA_V1)
+        try:
+            groups = managed.get("groups") if managed is not None else getattr(self, "_last_managed_groups", None)
+            if managed is not None and (
+                not isinstance(groups, dict) or not groups or any(
+                    group not in groups_state or not isinstance(keys, list)
+                    or not all(key in groups_state[group]["entries"] for key in keys)
+                    for group, keys in groups.items()
+                )
+            ):
+                raise ValueError("Invalid MATLAB rollback scope")
+        except (OSError, KeyError, ValueError, TypeError) as error:
+            return AdapterResult(self.target, "failed", False, False, str(error))
+        if groups is not None:
+            managed_filter = {g: set(keys) for g, keys in groups.items()}
+            groups_state = {
+                g: {**info, "entries": {k: v for k, v in (info.get("entries") or {}).items() if k in managed_filter[g]}}
+                for g, info in groups_state.items()
+                if g in managed_filter and isinstance(info, dict)
+            }
 
         replaced = False
         try:

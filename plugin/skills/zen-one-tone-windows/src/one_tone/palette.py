@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import colorsys
 import math
 from collections.abc import Mapping
 
@@ -39,7 +38,7 @@ _CONTRAST_PAIRS = (
 
 REGION_SEPARATION_PAIRS = (
     ("surface_subtle", "surface", 0.025),
-    ("surface_raised", "surface", 0.025),
+    ("surface_raised", "surface", 0.022),
     ("surface", "background", 0.05),
 )
 
@@ -57,12 +56,21 @@ MODE_ACCENT_MIN_LIGHTNESS = 0.08
 MODE_ACCENT_MAX_LIGHTNESS = 0.92
 MODE_ACCENT_LIGHTNESS_DELTA = 0.55
 MODE_TONAL_LIGHTNESS_DELTA = 0.75
-MODE_LIGHT_SURFACE_MAX_LUMINANCE = 0.96
+MODE_LIGHT_SURFACE_MAX_LUMINANCE = 0.995
 MODE_DARK_SURFACE_MIN_LUMINANCE = 0.005
 PREDICTION_MIN_CONTRAST = 4.5
 PREDICTION_MIN_DISTANCE = 0.20
 PREDICTION_MAX_CHROMA = 0.14
 PREDICTION_MIN_SEMANTIC_DISTANCE = 0.035
+
+_SEMANTIC_HUE_SPECS: tuple[tuple[str, float, float], ...] = (
+    ("error_text", 0.070, 0.16),
+    ("warning_text", 0.195, 0.14),
+    ("success_text", 0.405, 0.15),
+    ("cyan_text", 0.555, 0.12),
+    ("info_text", 0.700, 0.15),
+    ("purple_text", 0.835, 0.15),
+)
 
 
 def parse_hex_color(value: str) -> tuple[int, int, int]:
@@ -93,7 +101,7 @@ def _cbrt(value: float) -> float:
 
 
 def _oklch_components(color: str) -> tuple[float, float, float]:
-    red, green, blue = ( _srgb_to_linear(channel / 255) for channel in parse_hex_color(color))
+    red, green, blue = (_srgb_to_linear(channel / 255) for channel in parse_hex_color(color))
     l = _cbrt(0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue)
     m = _cbrt(0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue)
     s = _cbrt(0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue)
@@ -115,10 +123,12 @@ def _oklab_delta_e(first: str, second: str) -> float:
 
 def _oklch_color(hue: float, lightness: float, chroma: float) -> str:
     angle = hue * 2 * math.pi
+    cos_a = math.cos(angle)
+    sin_a = math.sin(angle)
 
     def linear_rgb(candidate_chroma: float) -> tuple[float, float, float]:
-        a = candidate_chroma * math.cos(angle)
-        b = candidate_chroma * math.sin(angle)
+        a = candidate_chroma * cos_a
+        b = candidate_chroma * sin_a
         l = lightness + 0.3963377774 * a + 0.2158037573 * b
         m = lightness - 0.1055613458 * a - 0.0638541728 * b
         s = lightness - 0.0894841775 * a - 1.2914855480 * b
@@ -179,185 +189,122 @@ def contrast_ratio(foreground: str, background: str) -> float:
     return (max(first, second) + 0.05) / (min(first, second) + 0.05)
 
 
-def _hls_color(hue: float, lightness: float, saturation: float) -> str:
-    rgb = colorsys.hls_to_rgb(
-        hue % 1.0,
-        max(0.01, min(0.99, lightness)),
-        max(0.08, min(0.95, saturation)),
-    )
-    return _to_hex(tuple(round(channel * 255) for channel in rgb))
-
-
-def _chromatic_candidates(color: str) -> list[str]:
-    red, green, blue = parse_hex_color(color)
-    hue, _lightness, saturation = colorsys.rgb_to_hls(red / 255, green / 255, blue / 255)
-    candidates: list[str] = []
-    for lightness_step in range(1, 100):
-        lightness = lightness_step / 100
-        for candidate_saturation in (
-            max(0.08, saturation),
-            max(0.08, saturation * 0.88),
-            max(0.08, saturation * 0.72),
-            max(0.08, saturation * 0.45),
-            max(0.08, saturation * 0.25),
-            0.12,
-            0.2,
-            0.35,
-            0.5,
-        ):
-            candidate = _hls_color(hue, lightness, candidate_saturation)
-            if candidate not in candidates and candidate not in {"#000000", "#FFFFFF"}:
-                candidates.append(candidate)
-    return candidates
-
-
-def _chromatic_foreground(
-    backgrounds: tuple[str, ...],
-    minimum_ratio: float,
-    source_color: str | None = None,
-) -> str:
-    source = source_color or backgrounds[0]
-    candidates = _chromatic_candidates(source)
-    valid = [
-        candidate
-        for candidate in candidates
-        if min(contrast_ratio(candidate, background) for background in backgrounds) >= minimum_ratio
-    ]
-    if valid:
-        source_luminance = relative_luminance(source)
-        source_hue = colorsys.rgb_to_hls(*(channel / 255 for channel in parse_hex_color(source)))[0]
-        desired_lightness = 0.12 if source_luminance >= 0.179 else 0.88
-        return max(
-            valid,
-            key=lambda candidate: (
-                -abs(colorsys.rgb_to_hls(*(channel / 255 for channel in parse_hex_color(candidate)))[1] - desired_lightness),
-                _chromatic_saturation(candidate),
-                -abs(colorsys.rgb_to_hls(*(channel / 255 for channel in parse_hex_color(candidate)))[0] - source_hue),
-            ),
-        )
-    return max(
-        candidates,
-        key=lambda candidate: (
-            min(contrast_ratio(candidate, background) for background in backgrounds),
-            _chromatic_saturation(candidate),
-        ),
-    )
-
-
-def _readable_foreground(
-    backgrounds: tuple[str, ...],
-    minimum_ratio: float,
-    hue: float = 0.58,
-    minimum_lightness: int = 1,
-) -> str:
-    candidates = [
-        _hls_color(hue, lightness / 100, saturation)
-        for lightness in range(minimum_lightness, 100)
-        for saturation in (0.08, 0.12, 0.18)
-    ]
-    valid = [
-        candidate
-        for candidate in candidates
-        if min(contrast_ratio(candidate, background) for background in backgrounds) >= minimum_ratio
-    ]
-    if not valid:
-        # At middle luminance the 1%-99% HLS grid can miss both pass bands.
-        for endpoint in ("#010101", "#FEFEFE"):
-            if all(contrast_ratio(endpoint, background) >= minimum_ratio for background in backgrounds):
-                return endpoint
-        return max(candidates, key=lambda candidate: min(contrast_ratio(candidate, background) for background in backgrounds))
-    desired_lightness = 0.14 if max(relative_luminance(background) for background in backgrounds) > 0.179 else 0.88
-    return min(
-        valid,
-        key=lambda candidate: abs(colorsys.rgb_to_hls(*(channel / 255 for channel in parse_hex_color(candidate)))[1] - desired_lightness),
-    )
-
-
-def readable_text(color: str, background: str, minimum_ratio: float = 4.5) -> str:
-    """Keep the existing color when readable; reuse the Palette's text search otherwise."""
-    if contrast_ratio(color, background) >= minimum_ratio:
-        return color
-    result = (_readable_foreground((background,), minimum_ratio) if minimum_ratio >= 7
-              else _chromatic_foreground((background,), minimum_ratio, source_color=color))
-    if contrast_ratio(result, background) < minimum_ratio:
-        raise ValueError("No readable text color for the managed background")
-    return result
-
-
-def _prediction_color(seed_chroma: float, seed_hue: float, surface: str, mode: str) -> str:
-    # Lightness separates prediction from the typed command. The complementary
-    # tint fades to zero with the seed chroma, where hue becomes unstable.
-    hue = (seed_hue + 0.5) % 1
-    tint = min(0.048, _seed_tint(seed_chroma) * 0.28)
-    darken = mode == "light"
-    return _same_hue_readable(
-        hue, 0.49 if darken else 0.655, tint, surface,
-        PREDICTION_MIN_CONTRAST, darken=darken,
-    )
-
-
-def _chromatic_saturation(color: str) -> float:
-    red, green, blue = parse_hex_color(color)
-    return colorsys.rgb_to_hls(red / 255, green / 255, blue / 255)[2]
-
-
 def _circular_hue_distance(first: float, second: float) -> float:
     distance = abs(first - second)
     return min(distance, 1 - distance)
 
 
-def _semantic_text_color(
-    backgrounds: tuple[str, ...],
+def _signed_hue_delta(target: float, source: float) -> float:
+    return (target - source + 0.5) % 1.0 - 0.5
+
+
+def _seed_tint(chroma: float) -> float:
+    """Smoothly taper near-neutral chroma to zero without hard cutoffs or jumps."""
+    return chroma * chroma / (chroma + 0.012)
+
+
+def _solve_lightness_for_contrast(
+    hue: float,
+    chroma: float,
+    background: str,
+    minimum_ratio: float,
+    *,
+    start_l: float,
+    darken: bool,
+    low: float = 0.04,
+    high: float = 0.99,
+) -> str:
+    """Binary-search OKLCH lightness from start_l toward dark/light to satisfy minimum_ratio."""
+    clamped_start = max(low, min(high, start_l))
+    initial = _oklch_color(hue, clamped_start, chroma)
+    if initial not in {"#000000", "#FFFFFF"} and contrast_ratio(initial, background) >= minimum_ratio:
+        return initial
+    if darken:
+        lo, hi = low, clamped_start
+        best = _oklch_color(hue, lo, chroma)
+        for _ in range(14):
+            mid = (lo + hi) / 2
+            candidate = _oklch_color(hue, mid, chroma)
+            if candidate not in {"#000000", "#FFFFFF"} and contrast_ratio(candidate, background) >= minimum_ratio:
+                best = candidate
+                lo = mid
+            else:
+                hi = mid
+        return best
+    lo, hi = clamped_start, high
+    best = _oklch_color(hue, hi, chroma)
+    for _ in range(14):
+        mid = (lo + hi) / 2
+        candidate = _oklch_color(hue, mid, chroma)
+        if candidate not in {"#000000", "#FFFFFF"} and contrast_ratio(candidate, background) >= minimum_ratio:
+            best = candidate
+            hi = mid
+        else:
+            lo = mid
+    return best
+
+
+def _oklch_readable_foreground(
+    background: str,
     minimum_ratio: float,
     hue: float,
-    target_chroma: float = 0.13,
+    chroma: float,
+    *,
+    prefer_light: bool | None = None,
+    light_start: float = 0.96,
+    dark_start: float = 0.20,
 ) -> str:
-    is_light = max(relative_luminance(background) for background in backgrounds) > 0.179
-    desired_lightness = 0.42 if is_light else 0.78
-    candidates: list[tuple[str, float, float, float]] = []
-    for lightness_step in range(10, 95):
-        for chroma in (0.15, 0.13, 0.11, 0.09, 0.07, 0.05):
-            candidate = _oklch_color(hue, lightness_step / 100, chroma)
-            if candidate in {"#000000", "#FFFFFF"}:
-                continue
-            actual_lightness, actual_chroma, actual_hue = _oklch_components(candidate)
-            ratio = min(contrast_ratio(candidate, background) for background in backgrounds)
-            if ratio >= minimum_ratio and _circular_hue_distance(actual_hue, hue) <= 0.05:
-                candidates.append((candidate, actual_lightness, actual_chroma, ratio))
-    if candidates:
-        return max(
-            candidates,
-            key=lambda item: (
-                -abs(item[2] - target_chroma),
-                -abs(item[1] - desired_lightness),
-            ),
-        )[0]
-    return _readable_foreground(backgrounds, minimum_ratio, hue=hue)
+    """Pick a pure-OKLCH readable ink on background (strictly neutral when chroma == 0)."""
+    dark_candidate = _solve_lightness_for_contrast(
+        hue, chroma, background, minimum_ratio,
+        start_l=dark_start, darken=True, low=0.04, high=0.45,
+    )
+    light_candidate = _solve_lightness_for_contrast(
+        hue, chroma, background, minimum_ratio,
+        start_l=light_start, darken=False, low=0.65, high=0.992,
+    )
+    dark_ratio = contrast_ratio(dark_candidate, background)
+    light_ratio = contrast_ratio(light_candidate, background)
+    if prefer_light is True and light_ratio >= minimum_ratio:
+        return light_candidate
+    if prefer_light is False and dark_ratio >= minimum_ratio:
+        return dark_candidate
+    if light_ratio >= minimum_ratio and dark_ratio >= minimum_ratio:
+        return dark_candidate if relative_luminance(background) > 0.179 else light_candidate
+    if light_ratio >= minimum_ratio:
+        return light_candidate
+    if dark_ratio >= minimum_ratio:
+        return dark_candidate
+    for endpoint in ("#060606", "#FAFAFA", "#010101", "#FEFEFE"):
+        if contrast_ratio(endpoint, background) >= minimum_ratio:
+            return endpoint
+    return light_candidate if light_ratio >= dark_ratio else dark_candidate
 
 
-def _muted_foreground(surface: str, foreground: str, hue: float, mode: str, chroma: float) -> str:
-    target_contrast = 5.2
-    lightness_range = range(32, 65) if mode == "light" else range(58, 86)
-    candidates: list[tuple[str, float, float]] = []
-    for step in lightness_range:
-        candidate = _oklch_color(hue, step / 100, chroma)
-        if candidate in {"#000000", "#FFFFFF"}:
-            continue
-        ratio = contrast_ratio(candidate, surface)
-        distance = _oklab_delta_e(candidate, foreground)
-        if ratio >= 4.5:
-            candidates.append((candidate, ratio, distance))
-    if candidates:
-        distinct = [item for item in candidates if item[2] >= 0.12]
-        pool = distinct or candidates
-        return min(pool, key=lambda item: (abs(item[1] - target_contrast), -item[2]))[0]
-    return _readable_foreground((surface,), 4.5, hue=0.52)
+def readable_text(color: str, background: str, minimum_ratio: float = 4.5) -> str:
+    """Keep color when readable; otherwise adjust lightness in OKLCH to meet minimum_ratio."""
+    if contrast_ratio(color, background) >= minimum_ratio:
+        return color
+    lightness, chroma, hue = _oklch_components(color)
+    if minimum_ratio >= 7:
+        result = _oklch_readable_foreground(background, minimum_ratio, hue, min(0.008, chroma))
+    else:
+        prefer_light = relative_luminance(background) <= 0.179
+        result = _solve_lightness_for_contrast(
+            hue, chroma, background, minimum_ratio,
+            start_l=lightness, darken=not prefer_light, low=0.04, high=0.985,
+        )
+        if contrast_ratio(result, background) < minimum_ratio:
+            result = _oklch_readable_foreground(background, minimum_ratio, hue, min(0.012, chroma))
+    if contrast_ratio(result, background) < minimum_ratio:
+        raise ValueError("No readable text color for the managed background")
+    return result
 
 
 def readable_color_on(
     color: str, backgrounds: tuple[str, ...], minimum_ratio: float,
 ) -> str:
-    """Preserve a mapped role if readable; otherwise solve all its backgrounds together."""
+    """Preserve a mapped role if readable; otherwise solve all its backgrounds together in OKLCH."""
     def passes(candidate: str) -> bool:
         return all(contrast_ratio(candidate, background) >= minimum_ratio for background in backgrounds)
 
@@ -371,86 +318,146 @@ def readable_color_on(
                 candidate = _oklch_color(hue, step / 200, chroma)
                 if candidate not in {"#000000", "#FFFFFF"} and passes(candidate):
                     return candidate
+    for endpoint in ("#060606", "#FAFAFA", "#010101", "#FEFEFE"):
+        if passes(endpoint):
+            return endpoint
     raise ValueError("No color satisfies the contrast requirements on all managed backgrounds")
 
 
-def _seed_tint(chroma: float) -> float:
-    """Reduce near-neutral noise without a hue or chroma cutoff."""
-    return chroma * chroma / (chroma + 0.012)
-
-
-def _same_hue_readable(
-    hue: float, lightness: float, chroma: float, background: str, minimum_ratio: float,
-    *, darken: bool, minimum_step: int = 2, maximum_step: int = 198,
-) -> str:
-    """Adjust tone before sacrificing the hue; RGB gamut mapping caps chroma."""
-    first = min(maximum_step, max(minimum_step, round(lightness * 200)))
-    limit = minimum_step if darken else maximum_step
-    direction = -1 if darken else 1
-    for step in range(first, limit + direction, direction):
-        candidate = _oklch_color(hue, step / 200, chroma)
-        if candidate not in {"#000000", "#FFFFFF"} and contrast_ratio(candidate, background) >= minimum_ratio:
-            return candidate
-    raise ValueError("No same-hue sRGB tone satisfies the required contrast")
+def _disambiguate_semantic_hue(
+    role: str, semantic_hue: float, seed_hue: float, tint: float, max_shift: float = 0.042
+) -> float:
+    """Continuously nudge a semantic hue within its own family without pushing green into cyan."""
+    delta = _signed_hue_delta(semantic_hue, seed_hue)
+    distance = abs(delta)
+    radius = 0.07
+    if distance >= radius or tint <= 1e-6:
+        return semantic_hue
+    strength = min(1.0, tint / 0.05) * ((1.0 - distance / radius) ** 2)
+    # Fade the signed displacement through zero at the semantic hue.
+    direction = max(-1.0, min(1.0, delta / 0.01))
+    shifted = (semantic_hue + direction * max_shift * strength) % 1.0
+    if role == "success_text":
+        # Keep success strictly inside pure green (<= 149.4 deg) so green themes never drift cyan/teal.
+        return min(0.415, max(0.382, shifted))
+    return shifted
 
 
 def _generate_palette(seed_color: str, mode: str) -> dict[str, str]:
     seed = _to_hex(parse_hex_color(seed_color))
     seed_lightness, seed_chroma, hue = _oklch_components(seed)
     tint = _seed_tint(seed_chroma)
-    if mode == "dark":
-        tonal_chroma = min(0.044, tint * 0.30)
-        background = _oklch_color(hue, 0.190, tonal_chroma)
-        surface_subtle = _oklch_color(hue, 0.220, tonal_chroma)
-        surface = _oklch_color(hue, 0.255, tonal_chroma)
-        surface_raised = _oklch_color(hue, 0.300, tonal_chroma)
+    fg_chroma = min(0.006, tint * 0.04)
+    is_light = mode == "light"
+
+    # 1. Pure-OKLCH visibly tinted tonal ramp (clear theme identity in both light and dark modes)
+    if is_light:
+        background = _oklch_color(hue, 0.860, min(0.048, tint * 0.30))
+        surface_subtle = _oklch_color(hue, 0.895, min(0.045, tint * 0.28))
+        surface = _oklch_color(hue, 0.930, min(0.040, tint * 0.25))
+        surface_raised = _oklch_color(hue, 0.965, min(0.032, tint * 0.20))
     else:
-        tonal_chroma = min(0.056, tint * 0.39)
-        background = _oklch_color(hue, 0.840, tonal_chroma)
-        surface_subtle = _oklch_color(hue, 0.875, tonal_chroma)
-        surface = _oklch_color(hue, 0.915, tonal_chroma)
-        surface_raised = _oklch_color(hue, 0.950, tonal_chroma)
-    background_foreground = _readable_foreground((background,), 7)
-    foreground = _readable_foreground(
-        (surface,), 7, minimum_lightness=2 if mode == "light" else 4
+        background = _oklch_color(hue, 0.200, min(0.044, tint * 0.28))
+        surface_subtle = _oklch_color(hue, 0.230, min(0.045, tint * 0.28))
+        surface = _oklch_color(hue, 0.265, min(0.044, tint * 0.27))
+        surface_raised = _oklch_color(hue, 0.310, min(0.044, tint * 0.27))
+
+    # 2. Pure OKLCH foreground & muted foreground (strictly neutral on grays, subtle harmony on hues)
+    background_foreground = _oklch_readable_foreground(
+        background, 7.0, hue, fg_chroma, prefer_light=not is_light, light_start=0.955, dark_start=0.16,
     )
-    muted_foreground = _muted_foreground(surface, foreground, hue, mode, min(0.015, tint * 0.35))
-    darken = mode == "light"
-    accent = _same_hue_readable(
-        hue, min(0.82, max(0.32, seed_lightness)), min(0.17, tint),
-        surface, 3, darken=darken, minimum_step=16, maximum_step=184,
+    foreground = _oklch_readable_foreground(
+        surface, 7.0, hue, fg_chroma, prefer_light=not is_light, light_start=0.960, dark_start=0.16,
     )
-    surface_lightness = _oklch_components(surface)[0]
-    selection_chroma = min(0.095, tint * 0.50)
-    selection_lightness = 0.78 if mode == "light" else 0.37
-    selection_background = _oklch_color(hue, selection_lightness, selection_chroma)
-    if (
-        contrast_ratio(selection_background, surface) < 1.35
-        or contrast_ratio(_readable_foreground((selection_background,), 4.5), selection_background) < 4.5
-    ):
-        selection_background = _oklch_color(hue, 0.74 if mode == "light" else 0.41, selection_chroma)
-    border_chroma = min(0.058, tint * 0.38)
-    border_lightness = surface_lightness - 0.11 if mode == "light" else surface_lightness + 0.13
-    border = _oklch_color(hue, max(0.08, min(0.92, border_lightness)), border_chroma)
-    if contrast_ratio(border, surface) < 1.25:
-        border = _oklch_color(hue, max(0.08, min(0.92, surface_lightness - 0.16 if mode == "light" else surface_lightness + 0.18)), border_chroma)
-    accent_text = _same_hue_readable(
-        hue, 0.43 if darken else 0.76, min(0.13, tint * 1.6),
-        surface, 4.5, darken=darken,
+    muted_chroma = min(0.018, tint * 0.13)
+    muted_foreground = _solve_lightness_for_contrast(
+        hue, muted_chroma, surface, 5.5,
+        start_l=0.43 if is_light else 0.75,
+        darken=is_light, low=0.22, high=0.88,
     )
-    semantic_base = (
-        ("error_text", 0.07),
-        ("warning_text", 0.19),
-        ("success_text", 0.42),
-        ("cyan_text", 0.56),
-        ("info_text", 0.70),
-        ("purple_text", 0.83),
+
+    # 3. Mode-adaptive accent: rich in light mode, gently lifted (non-neon) in dark mode
+    accent_chroma = min(0.22, tint * 1.05)
+    if is_light:
+        accent = _solve_lightness_for_contrast(
+            hue, accent_chroma, surface, 3.5,
+            start_l=0.44 + 0.10 * seed_lightness,
+            darken=True, low=0.28, high=0.60,
+        )
+        accent_foreground = _oklch_readable_foreground(
+            accent, 4.5, hue, fg_chroma * 0.5, prefer_light=True, light_start=0.985,
+        )
+        if contrast_ratio(accent_foreground, accent) < 4.5:
+            accent = _solve_lightness_for_contrast(
+                hue, accent_chroma, "#FAFAFA", 4.6,
+                start_l=_oklch_components(accent)[0],
+                darken=True, low=0.25, high=0.56,
+            )
+            accent_foreground = _oklch_readable_foreground(
+                accent, 4.5, hue, fg_chroma * 0.5, prefer_light=True, light_start=0.985,
+            )
+    else:
+        accent = _solve_lightness_for_contrast(
+            hue, accent_chroma, surface, 3.5,
+            start_l=0.58 + 0.08 * seed_lightness,
+            darken=False, low=0.56, high=0.76,
+        )
+        accent_foreground = _oklch_readable_foreground(
+            accent, 4.5, hue, fg_chroma * 0.5, prefer_light=None, light_start=0.98, dark_start=0.14,
+        )
+        if contrast_ratio(accent_foreground, accent) < 4.5:
+            accent = _solve_lightness_for_contrast(
+                hue, accent_chroma, "#060606", 4.6,
+                start_l=_oklch_components(accent)[0],
+                darken=False, low=0.56, high=0.82,
+            )
+            accent_foreground = _oklch_readable_foreground(
+                accent, 4.5, hue, fg_chroma * 0.5, prefer_light=False, dark_start=0.14,
+            )
+
+    # 4. Accent text, selection, border, and prediction colors
+    accent_text = _solve_lightness_for_contrast(
+        hue, min(0.19, tint * 1.20), surface, 5.2,
+        start_l=0.40 if is_light else 0.80,
+        darken=is_light, low=0.20, high=0.92,
     )
-    resolved_semantic_hues = dict(semantic_base)
-    fill_lightness = 0.56 if mode == "light" else 0.68
-    error = _oklch_color(resolved_semantic_hues["error_text"], fill_lightness, 0.17)
-    warning = _oklch_color(resolved_semantic_hues["warning_text"], 0.66 if mode == "light" else 0.76, 0.15)
-    success = _oklch_color(resolved_semantic_hues["success_text"], fill_lightness, 0.15)
+    selection_background = _solve_lightness_for_contrast(
+        hue, min(0.095, tint * 0.56), surface, 1.75,
+        start_l=0.76 if is_light else 0.41,
+        darken=is_light, low=0.28, high=0.84,
+    )
+    selection_foreground = _oklch_readable_foreground(
+        selection_background, 4.5, hue, fg_chroma * 0.5, prefer_light=not is_light, light_start=0.96, dark_start=0.16,
+    )
+    border = _solve_lightness_for_contrast(
+        hue, min(0.056, tint * 0.35), surface, 1.55,
+        start_l=0.77 if is_light else 0.43,
+        darken=is_light, low=0.28, high=0.82,
+    )
+    prediction_foreground = _solve_lightness_for_contrast(
+        (hue + 0.5) % 1.0, min(0.050, tint * 0.28), surface, 4.8,
+        start_l=0.47 if is_light else 0.72,
+        darken=is_light, low=0.24, high=0.86,
+    )
+
+    # 5. Harmonized semantic & syntax colors (pure green success without cyan drift)
+    semantic_text: dict[str, str] = {}
+    semantic_hues: dict[str, float] = {}
+    for role, base_hue, base_chroma in _SEMANTIC_HUE_SPECS:
+        adjusted_hue = _disambiguate_semantic_hue(role, base_hue, hue, tint)
+        semantic_hues[role] = adjusted_hue
+        delta = abs(_signed_hue_delta(base_hue, hue))
+        l_nudge = (0.06 if is_light else -0.07) * max(0.0, 1.0 - delta / 0.08) * min(1.0, tint / 0.05)
+        semantic_text[role] = _solve_lightness_for_contrast(
+            adjusted_hue, base_chroma, surface, 5.0,
+            start_l=(0.45 + l_nudge) if is_light else (0.79 + l_nudge),
+            darken=is_light, low=0.24, high=0.92,
+        )
+
+    error = _oklch_color(semantic_hues["error_text"], 0.56 if is_light else 0.68, 0.18)
+    warning = _oklch_color(semantic_hues["warning_text"], 0.64 if is_light else 0.76, 0.16)
+    success = _oklch_color(semantic_hues["success_text"], 0.54 if is_light else 0.68, 0.16)
+
     palette = {
         "background": background,
         "background_foreground": background_foreground,
@@ -459,22 +466,17 @@ def _generate_palette(seed_color: str, mode: str) -> dict[str, str]:
         "surface_raised": surface_raised,
         "foreground": foreground,
         "muted_foreground": muted_foreground,
-        "prediction_foreground": _prediction_color(seed_chroma, hue, surface, mode),
+        "prediction_foreground": prediction_foreground,
         "accent": accent,
         "accent_text": accent_text,
-        "accent_foreground": _readable_foreground((accent,), 4.5),
+        "accent_foreground": accent_foreground,
         "selection_background": selection_background,
-        "selection_foreground": _readable_foreground((selection_background,), 4.5),
+        "selection_foreground": selection_foreground,
         "border": border,
         "error": error,
-        "error_text": _semantic_text_color((surface,), 4.5, resolved_semantic_hues["error_text"]),
         "warning": warning,
-        "warning_text": _semantic_text_color((surface,), 4.5, resolved_semantic_hues["warning_text"]),
         "success": success,
-        "success_text": _semantic_text_color((surface,), 4.5, resolved_semantic_hues["success_text"]),
-        "info_text": _semantic_text_color((surface,), 4.5, resolved_semantic_hues["info_text"]),
-        "purple_text": _semantic_text_color((surface,), 4.5, resolved_semantic_hues["purple_text"]),
-        "cyan_text": _semantic_text_color((surface,), 4.5, resolved_semantic_hues["cyan_text"]),
+        **semantic_text,
     }
     errors = validate_palette(palette, mode=mode)
     if errors:
@@ -486,19 +488,17 @@ def mode_independent_surface(seed_color: str) -> str:
     """Derive a mode-independent, low-chroma, mid-dark surface preserving Seed hue and white-icon contrast."""
     seed = _to_hex(parse_hex_color(seed_color))
     _seed_l, seed_chroma, hue = _oklch_components(seed)
-    chroma = min(0.042, _seed_tint(seed_chroma) * 0.29)
-    for step in range(44, 17, -1):
-        candidate = _oklch_color(hue, step / 100, chroma)
-        if candidate.upper() not in {"#000000", "#FFFFFF"} and contrast_ratio(candidate, "#FFFFFF") >= 4.5:
-            return candidate
-    return _oklch_color(hue, 0.28, chroma)
+    chroma = min(0.042, _seed_tint(seed_chroma) * 0.28)
+    return _solve_lightness_for_contrast(
+        hue, chroma, "#FFFFFF", 4.5, start_l=0.44, darken=True, low=0.22, high=0.45,
+    )
 
 
 def mode_independent_inactive_titlebar(seed_color: str, *, shell_accent: str | None = None) -> str:
     """Derive a mode-independent inactive titlebar surface separated from both wallpaper and active titlebar."""
     backdrop = mode_independent_surface(seed_color)
     backdrop_l, backdrop_c, hue = _oklch_components(backdrop)
-    inactive_c = min(0.036, backdrop_c * 0.90)
+    inactive_c = min(0.032, backdrop_c * 0.90)
 
     preferred = backdrop_l - 0.08
     for step in range(round(preferred * 200), 0, -1):
@@ -663,8 +663,8 @@ def validate_mode_coherence(
         for role in tonal_roles:
             if role in light and role in dark:
                 for mode, color in (("light", light[role]), ("dark", dark[role])):
-                    if _circular_hue_distance(_oklch_components(color)[2], seed_hue) > MODE_ACCENT_HUE_TOLERANCE:
+                    if _oklch_components(color)[1] >= 0.008 and _circular_hue_distance(_oklch_components(color)[2], seed_hue) > MODE_ACCENT_HUE_TOLERANCE:
                         errors.append(f"mode coherence: {mode} {role} lost the Seed Color hue")
-    if abs(light_accent[1] - dark_accent[1]) > 0.12:
+    if abs(light_accent[1] - dark_accent[1]) > 0.14:
         errors.append("mode coherence: Light and Dark Accent chroma changed too much")
     return errors

@@ -50,3 +50,9 @@
 [ADR 0026](0026-verify-antigravity-hub-background-cache.md) 记录 Antigravity Hub 启动背景缓存的回写行为与校验规则。
 
 [ADR 0027](0027-continuous-seed-color-palette.md) 记录全 sRGB 连续配色、目标验收边界及旧 Plan／快照的兼容性切断。
+
+[ADR 0028](0028-decoupled-typography-and-non-admin-scaling.md) 记录解耦的字体/字号与免管理员显示缩放架构、全新对称 CLI、全部 11 个目标的排版与缩放边界、移除 `cursor`，以及 Chrome 一律不改写云端同步开关的本地化策略（取代 ADR 0020/0025 的同步开关自动修改）。
+
+[ADR 0029](0029-oklch-tonal-ramp-dual-mode-palette.md) 记录纯 OKLCH 显色色调阶梯双模式配色引擎（`oklch-tonal-ramp-v4-tinted`）、清晰显色的浅深表面、温和提亮的自然强调色、移除遗留 HLS 固定冷蓝正文、禁止绿色语义色漂移至青蓝、二分求解提速及默认示例色改用标准绿 `#008000`。
+
+[ADR 0030](0030-transaction-scope-and-display-binding.md) 记录显示器选择冻结、字段级恢复校验和可回滚的 Harness 组件升级。

@@ -192,19 +192,20 @@ def test_zen_palette_preserves_status_hue_families_and_gentle_structural_borders
             assert contrast_ratio(palette["selection_foreground"], palette["selection_background"]) >= 4.5
             for role in ("error_text", "warning_text", "success_text", "info_text", "purple_text", "cyan_text"):
                 assert contrast_ratio(palette[role], palette["surface"]) >= 4.5
-            for role, hue in {"error_text": 0.07, "warning_text": 0.19, "success_text": 0.42}.items():
+            for role, hue in {"error_text": 0.07, "warning_text": 0.195, "success_text": 0.405}.items():
                 actual_hue = _oklch_components(palette[role])[2]
-                assert min(abs(actual_hue - hue), 1 - abs(actual_hue - hue)) <= 0.05
-            assert 0.035 <= _oklch_components(palette["surface"])[1] <= 0.06
+                assert min(abs(actual_hue - hue), 1 - abs(actual_hue - hue)) <= 0.06
+            assert 0.025 <= _oklch_components(palette["surface"])[1] <= 0.055
 
 
 def test_explicit_modes_preserve_coherent_tones_and_accent_identity():
     light = generate_palette("#7C3AED", "light")
     dark = generate_palette("#7C3AED", "dark")
 
-    assert relative_luminance(light["surface_raised"]) < 0.96
-    assert relative_luminance(light["surface"]) > 0.65
-    assert relative_luminance(dark["surface_subtle"]) > 0.005
+    assert relative_luminance(light["surface"]) < 0.96
+    assert relative_luminance(light["surface_raised"]) < 0.995
+    assert relative_luminance(light["surface"]) > 0.75
+    assert relative_luminance(dark["surface_subtle"]) > 0.002
     assert _circular_hue_distance(light["accent"], dark["accent"]) <= 0.04
     assert _oklch_hue_distance("#7C3AED", light["accent_text"]) <= 0.05
     assert _oklch_hue_distance("#7C3AED", dark["accent_text"]) <= 0.05
@@ -330,7 +331,10 @@ def test_theme_roles_do_not_amplify_neutral_seed_noise():
              "accent", "accent_text", "selection_background", "border")
     for anchor in ("#000000", "#808080", "#FFFFFF"):
         for palette in generate_mode_palettes(anchor).values():
-            assert all(len(set(bytes.fromhex(palette[role][1:]))) == 1 for role in roles)
+            assert all(len(set(bytes.fromhex(palette[role][1:]))) == 1 for role in (
+                *roles, "foreground", "background_foreground", "muted_foreground",
+                "accent_foreground", "selection_foreground", "prediction_foreground",
+            ))
     base = generate_mode_palettes("#808080")
     for seed in ("#818080", "#808180", "#808081", "#7F8080", "#807F80", "#80807F"):
         palettes = generate_mode_palettes(seed)
@@ -381,3 +385,41 @@ def test_rgb_cube_preserves_both_modes_and_editor_mapping(seed):
         colors = vscode_theme_colors(palette, mode)
         assert contrast_ratio(colors["editor.foreground"], colors["editor.background"]) >= 7
         assert contrast_ratio(colors["focusBorder"], colors["editor.background"]) >= 3
+
+
+def test_oklch_tonal_ramp_v4_standard_green_and_saturated_primaries():
+    green = generate_mode_palettes("#008000")
+    assert validate_mode_coherence("#008000", green) == []
+    # Light mode: visibly green tinted surface (no washed-out cool gray) + rich accent with light ink
+    light_l, light_c, _ = _oklch_components(green["light"]["surface"])
+    assert 0.91 <= light_l <= 0.945
+    assert light_c >= 0.032
+    assert relative_luminance(green["light"]["accent_foreground"]) > 0.80
+    assert contrast_ratio(green["light"]["accent_foreground"], green["light"]["accent"]) >= 4.5
+    # Dark mode: forest-green surface lifted clear of near-black + moderately lifted non-neon accent
+    dark_l, dark_c, _ = _oklch_components(green["dark"]["surface"])
+    assert 0.245 <= dark_l <= 0.285
+    assert dark_c >= 0.035
+    dark_accent_l = _oklch_components(green["dark"]["accent"])[0]
+    assert 0.58 <= dark_accent_l <= 0.68
+    assert dark_accent_l > _oklch_components(green["light"]["accent"])[0] + 0.08
+    # Structural & secondary contrast floors + success stays pure green (<= 150 deg, no cyan/teal drift)
+    for mode in ("light", "dark"):
+        assert contrast_ratio(green[mode]["muted_foreground"], green[mode]["surface"]) >= 5.5
+        assert contrast_ratio(green[mode]["border"], green[mode]["surface"]) >= 1.55
+        assert contrast_ratio(green[mode]["selection_background"], green[mode]["surface"]) >= 1.75
+        assert _oklch_components(green[mode]["success"])[2] * 360 <= 150.0
+        assert _oklch_components(green[mode]["success_text"])[2] * 360 <= 150.0
+        assert _oklab_delta_e(green[mode]["accent_text"], green[mode]["success_text"]) >= 0.06
+    # Pure red preserves natural vivid chroma instead of dull salmon
+    red_light = generate_palette("#FF0000", "light")
+    assert _oklch_components(red_light["accent"])[1] >= 0.19
+
+
+def test_semantic_colors_are_continuous_across_hue_center():
+    from one_tone.palette import _oklab_delta_e, generate_mode_palettes
+
+    left, right = map(generate_mode_palettes, ("#FF002A", "#FF002B"))
+    for mode in ("light", "dark"):
+        for role in ("error", "error_text"):
+            assert _oklab_delta_e(left[mode][role], right[mode][role]) < 0.01

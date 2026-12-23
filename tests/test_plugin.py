@@ -13,7 +13,7 @@ def test_plugin_scaffold_is_present():
     assert manifest["author"] == {"name": "muzijin701", "url": "https://github.com/muzijin701"}
     assert isinstance(manifest["keywords"], list) and manifest["keywords"]
     interface = manifest["extensions"]["com.openai"]["interface"]
-    assert interface["displayName"] == "统一 Windows 主题"
+    assert interface["displayName"] == "统一 Windows 外观"
     assert interface["websiteURL"] == manifest["homepage"]
     assert interface["capabilities"] == ["Write", "Automation"]
     assert interface["brandColor"].startswith("#") and len(interface["brandColor"]) == 7

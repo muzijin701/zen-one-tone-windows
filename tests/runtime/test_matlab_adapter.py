@@ -344,7 +344,7 @@ def test_matlab_relative_path_preview_is_frozen_absolute_and_release_pinned(tmp_
     tx_dir = tmp_path / "transactions"
     state_dir = tmp_path / "state"
 
-    assert main(["preview", "#22C55E", "--targets", "matlab", "--plans-dir", str(plans_dir), "--state-dir", str(state_dir), "--output", "json"]) == 0
+    assert main(["preview", "--seed-color", "#22C55E", "--targets", "matlab", "--plans-dir", str(plans_dir), "--state-dir", str(state_dir), "--output", "json"]) == 0
     preview = json.loads(capsys.readouterr().out)
     plan_id = preview["plan_id"]
     assert Path(preview["target_instances"]["matlab"]["settings_path"]) == settings_a.resolve()
@@ -977,7 +977,7 @@ def test_matlab_cli_round_trip_and_default_targets(tmp_path, capsys, monkeypatch
     state_dir = tmp_path / "state"
 
     assert main([
-        "preview", "#22C55E", "--targets", "matlab",
+        "preview", "--seed-color", "#22C55E", "--targets", "matlab",
         "--plans-dir", str(plans_dir),
         "--state-dir", str(state_dir),
         "--output", "json",
@@ -1035,7 +1035,7 @@ def test_matlab_rollback_rejects_symlink_or_junction_redirected_snapshot_path(tm
     state_dir = tmp_path / "state"
 
     assert main([
-        "preview", "#22C55E", "--targets", "matlab",
+        "preview", "--seed-color", "#22C55E", "--targets", "matlab",
         "--plans-dir", str(plans_dir),
         "--state-dir", str(state_dir),
         "--output", "json",

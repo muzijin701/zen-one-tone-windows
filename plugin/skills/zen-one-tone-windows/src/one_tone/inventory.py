@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from .dsh_theme import DSH_COLORS, DSH_INSTALL, DSH_MODE, DSH_SOLID, DSH_VERSION
+from .dsh_theme import DSH_COLORS, DSH_INSTALL, DSH_MODE, DSH_SOLID, DSH_SUPPORTED_VERSIONS, DSH_TYPOGRAPHY_TOKENS, DSH_VERSION
 from .field_mappings import TERMINAL_APPEARANCE_FIELDS, VSCODE_FIELD_DATA, field_mappings_for, terminal_capabilities, vscode_capabilities
 from .github_copilot_presets import GITHUB_COPILOT_CATALOG_VERSION, THEME_SETTINGS_VERSION
+from .typography import effective_copilot_scales, target_has_typography_work
 
 CHROME_ACCOUNT_THEME_SYNC = "sync.selected_types_per_account.<primary>.sync.themes"
 
@@ -14,17 +15,21 @@ FIELD_INVENTORY: dict[str, tuple[str, ...]] = {
         "EnableTransparency", "wallpaper", "AccentPalette", "StartTaskbarColorPrevalence", "TitleBarColorPrevalence",
         "AccentColorMenu", "StartColorMenu", "AccentColor", "AccentColorInactive", "ColorizationColor", "ColorizationAfterglow",
         "Background", "AppsUseLightTheme", "SystemUsesLightTheme", "AutoColorization", "highContrast",
+        "TextScaleFactor", "display.scales",
     ),
     "chatgpt-app": (
         "appearanceTheme",
+        "sansFontSize", "pagesFontSize", "codeFontSize",
         "appearanceLightChromeTheme.surface", "appearanceLightChromeTheme.ink", "appearanceLightChromeTheme.accent",
         "appearanceLightChromeTheme.accentSource",
         "appearanceLightChromeTheme.contrast", "appearanceLightChromeTheme.opaqueWindows", "appearanceLightChromeTheme.fonts",
+        "appearanceLightChromeTheme.fonts.ui", "appearanceLightChromeTheme.fonts.code",
         "appearanceLightChromeTheme.semanticColors.diffAdded",
         "appearanceLightChromeTheme.semanticColors.diffRemoved", "appearanceLightChromeTheme.semanticColors.skill",
         "appearanceDarkChromeTheme.surface", "appearanceDarkChromeTheme.ink", "appearanceDarkChromeTheme.accent",
         "appearanceDarkChromeTheme.accentSource",
         "appearanceDarkChromeTheme.contrast", "appearanceDarkChromeTheme.opaqueWindows", "appearanceDarkChromeTheme.fonts",
+        "appearanceDarkChromeTheme.fonts.ui", "appearanceDarkChromeTheme.fonts.code",
         "appearanceDarkChromeTheme.semanticColors.diffAdded",
         "appearanceDarkChromeTheme.semanticColors.diffRemoved", "appearanceDarkChromeTheme.semanticColors.skill",
     ),
@@ -41,6 +46,9 @@ FIELD_INVENTORY: dict[str, tuple[str, ...]] = {
         "userSettings.customThemeSeedsDark.primaryForegroundOverride",
         "userSettings.customThemeSeedsDark.codeForegroundOverride",
         "hubSurfaceBackgroundColor",
+        "userSettings.fontSize",
+        "jetski.fontSize",
+        "jetski.typeface",
     ),
     "chrome": (
         "browser.theme.color_scheme2",
@@ -54,10 +62,16 @@ FIELD_INVENTORY: dict[str, tuple[str, ...]] = {
         "ntp.custom_background_dict",
         "ntp.custom_background_local_to_device",
         "browser.theme.saved_local_theme",
-        "sync.keep_everything_synced",
-        "sync.themes",
-        "sync.data_type_status_for_sync_to_signin.themes",
-        CHROME_ACCOUNT_THEME_SYNC,
+        "webkit.webprefs.fonts.standard.Zyyy",
+        "webkit.webprefs.fonts.standard.Hans",
+        "webkit.webprefs.fonts.sansserif.Zyyy",
+        "webkit.webprefs.fonts.sansserif.Hans",
+        "webkit.webprefs.fonts.serif.Zyyy",
+        "webkit.webprefs.fonts.serif.Hans",
+        "webkit.webprefs.fonts.fixed.Zyyy",
+        "webkit.webprefs.fonts.fixed.Hans",
+        "webkit.webprefs.default_font_size",
+        "webkit.webprefs.default_fixed_font_size",
     ),
     "matlab": (
         "matlab.appearance.MATLABTheme",
@@ -108,14 +122,23 @@ FIELD_INVENTORY: dict[str, tuple[str, ...]] = {
         "matlab.colors.programmingtools.VariablesWithSharedScopeColor",
         "matlab.editor.displaysettings.HighlightCurrentLineColor",
         "matlab.editor.displaysettings.linelimit.LineColor",
+        "matlab.fonts.codefont.Name",
+        "matlab.fonts.codefont.Size",
+        "matlab.fonts.editor.code.Name",
+        "matlab.fonts.editor.code.Size",
+        "matlab.fonts.editor.normal.Name",
+        "matlab.fonts.editor.normal.Size",
     ),
     "github-copilot": (
-        "app_state.theme-settings-v2.state.themeName",
-        "app_state.theme-settings-v2.state.mode",
-        "app_state.theme-settings-v2.state.terminalMode",
+        "user_settings.appearance.theme.name",
+        "user_settings.appearance.theme.mode",
+        "user_settings.appearance.terminal.mode",
+        "user_settings.terminal.fontFamily",
         "app_state.native-first-paint-theme-v1",
+        "app_state.theme-app-state-v1.state.uiFontScale",
+        "app_state.theme-app-state-v1.state.codeFontScale",
     ),
-    "deepseek-harness": (*DSH_COLORS, DSH_MODE, DSH_INSTALL, DSH_SOLID),
+    "deepseek-harness": (*DSH_COLORS, DSH_MODE, DSH_INSTALL, DSH_SOLID, *DSH_TYPOGRAPHY_TOKENS),
 }
 
 for _target in ("terminal", "vscode", "trae", "antigravity-ide"):
@@ -123,31 +146,74 @@ for _target in ("terminal", "vscode", "trae", "antigravity-ide"):
 
 PRESERVED_FIELDS = {
     "windows": ("AppsUseLightTheme", "AutoColorization", "highContrast", "system.fonts"),
-    "terminal": tuple(f"profile.font.{name}" for name in ("face", "size", "weight", "features", "axes", "cellWidth", "cellHeight")) +
+    "terminal": tuple(f"profile.font.{name}" for name in ("weight", "features", "axes", "cellWidth", "cellHeight")) +
                 tuple(f"profile.{name}" for name in ("padding", "antialiasingMode", "intenseTextStyle", "cursorShape", "cursorHeight")) +
                 ("tab.showCloseButton", "tab.iconStyle", "window.experimental.rainbowFrame"),
-    "vscode": ("editor.fontFamily", "editor.fontSize", "editor.fontWeight", "editor.fontLigatures", "editor.fontVariations", "editor.cursorStyle",
-               "terminal.integrated.fontFamily", "terminal.integrated.fontSize", "terminal.integrated.fontWeight", "terminal.integrated.fontWeightBold",
+    "vscode": ("editor.fontWeight", "editor.fontLigatures", "editor.fontVariations", "editor.cursorStyle",
+               "terminal.integrated.fontWeight", "terminal.integrated.fontWeightBold",
                "terminal.integrated.customGlyphs", "terminal.integrated.minimumContrastRatio", "window.autoDetectHighContrast",
                "workbench.preferredHighContrastColorTheme", "workbench.preferredHighContrastLightColorTheme"),
-    "chrome": ("content.fonts", "window.opacity"),
-    "chatgpt-app": ("ui.fontSize", "ui.translucentSidebar", "embedded_terminal.ansi", "embedded_terminal.minimumContrastRatio"),
+    "chrome": ("window.opacity",),
+    "chatgpt-app": ("ui.translucentSidebar", "embedded_terminal.ansi", "embedded_terminal.minimumContrastRatio"),
     "antigravity": ("userSettings.unrelated",),
-    "matlab": ("matlab.appearance.figure.GraphicsTheme", "matlab.fonts", "matlab.editor.toggles", "desktop.chrome"),
+    "matlab": ("matlab.appearance.figure.GraphicsTheme", "matlab.fonts.codefont.Style", "matlab.editor.toggles", "desktop.chrome"),
     "github-copilot": (
-        "app_state.theme-settings-v2.state.highContrast",
-        "app_state.theme-settings-v2.state.colorMode",
-        "app_state.theme-settings-v2.state.colorVisionProfile",
-        "app_state.theme-settings-v2.state.uiFontScale",
-        "app_state.theme-settings-v2.state.codeFontScale",
-        "app_state.theme-settings-v2.state.showPointerOnHover",
-        "app_state.theme-settings-v2.state.recentThemes",
+        "user_settings.appearance.theme.highContrast",
+        "user_settings.appearance.theme.colorMode",
+        "user_settings.appearance.theme.colorVisionProfile",
+        "user_settings.accessibility.pointerOnHover",
+        "app_state.theme-app-state-v1.state.recentThemes",
         "custom.seedPalette",
     ),
 }
 PRESERVED_FIELDS["trae"] = (*PRESERVED_FIELDS["vscode"], "private.aiPanel.colors")
 PRESERVED_FIELDS["antigravity-ide"] = (*PRESERVED_FIELDS["vscode"], "private.aiPanel.colors")
-FIELD_INVENTORY["terminal"] = tuple(dict.fromkeys((*FIELD_INVENTORY["terminal"], *TERMINAL_APPEARANCE_FIELDS)))
+_EDITOR_TYPOGRAPHY_FIELDS: tuple[str, ...] = (
+    "editor.fontFamily", "editor.fontSize",
+    "terminal.integrated.fontFamily", "terminal.integrated.fontSize",
+    "debug.console.fontFamily", "debug.console.fontSize",
+    "markdown.preview.fontFamily", "markdown.preview.fontSize",
+    "scm.inputFontFamily", "scm.inputFontSize",
+    "chat.fontFamily", "chat.fontSize",
+    "chat.editor.fontFamily", "chat.editor.fontSize",
+    "notebook.markup.fontFamily", "notebook.markup.fontSize",
+    "notebook.output.fontFamily", "notebook.output.fontSize",
+    "editor.inlayHints.fontFamily", "editor.inlineSuggest.fontFamily",
+)
+_TYPOGRAPHY_FIELDS: dict[str, tuple[str, ...]] = {
+    "windows": ("TextScaleFactor", "display.scales"),
+    "terminal": ("profile.font.face", "profile.font.size"),
+    "vscode": _EDITOR_TYPOGRAPHY_FIELDS,
+    "trae": _EDITOR_TYPOGRAPHY_FIELDS,
+    "antigravity-ide": _EDITOR_TYPOGRAPHY_FIELDS,
+    "chrome": (
+        "webkit.webprefs.fonts.standard.Zyyy", "webkit.webprefs.fonts.standard.Hans",
+        "webkit.webprefs.fonts.sansserif.Zyyy", "webkit.webprefs.fonts.sansserif.Hans",
+        "webkit.webprefs.fonts.serif.Zyyy", "webkit.webprefs.fonts.serif.Hans",
+        "webkit.webprefs.fonts.fixed.Zyyy", "webkit.webprefs.fonts.fixed.Hans",
+        "webkit.webprefs.default_font_size", "webkit.webprefs.default_fixed_font_size",
+    ),
+    "chatgpt-app": (
+        "sansFontSize", "pagesFontSize", "codeFontSize",
+        "appearanceLightChromeTheme.fonts.ui", "appearanceLightChromeTheme.fonts.code",
+        "appearanceDarkChromeTheme.fonts.ui", "appearanceDarkChromeTheme.fonts.code",
+    ),
+    "antigravity": ("userSettings.fontSize", "jetski.fontSize", "jetski.typeface"),
+    "matlab": (
+        "matlab.fonts.codefont.Name", "matlab.fonts.codefont.Size",
+        "matlab.fonts.editor.code.Name", "matlab.fonts.editor.code.Size",
+        "matlab.fonts.editor.normal.Name", "matlab.fonts.editor.normal.Size",
+    ),
+    "github-copilot": (
+        "user_settings.terminal.fontFamily",
+        "app_state.theme-app-state-v1.state.uiFontScale",
+        "app_state.theme-app-state-v1.state.codeFontScale",
+    ),
+    "deepseek-harness": DSH_TYPOGRAPHY_TOKENS,
+}
+FIELD_INVENTORY["terminal"] = tuple(dict.fromkeys((*FIELD_INVENTORY["terminal"], *TERMINAL_APPEARANCE_FIELDS, *_TYPOGRAPHY_FIELDS["terminal"])))
+for _editor_target in ("vscode", "trae", "antigravity-ide"):
+    FIELD_INVENTORY[_editor_target] = tuple(dict.fromkeys((*FIELD_INVENTORY[_editor_target], *_TYPOGRAPHY_FIELDS[_editor_target])))
 for _target, _fields in PRESERVED_FIELDS.items():
     FIELD_INVENTORY[_target] = tuple(dict.fromkeys((*FIELD_INVENTORY[_target], *_fields)))
 
@@ -162,7 +228,7 @@ _SOURCES = {
     "antigravity": "verified-antigravity-config-v1",
     "chrome": "verified-chrome-preferences-v1",
     "matlab": "verified-matlab-mlsettings-v1",
-    "github-copilot": f"verified-github-copilot-app-state-v{THEME_SETTINGS_VERSION}",
+    "github-copilot": f"verified-github-copilot-user-settings-v{THEME_SETTINGS_VERSION}",
     "deepseek-harness": "https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/client/ui-theme/src/styles/design-platform.css",
 }
 _BASELINES = {
@@ -177,11 +243,11 @@ _BASELINES = {
     "matlab": "MATLAB >= R2025a Web desktop (verified on R2026a matlab.mlsettings)",
     "github-copilot": (
         f"GitHub Copilot desktop app v{GITHUB_COPILOT_CATALOG_VERSION} "
-        f"(59 bundled dual-mode presets; ~/.copilot/data.db app_state schema v{THEME_SETTINGS_VERSION})"
+        f"(59 bundled dual-mode presets; data.db user_settings + app_state schema v{THEME_SETTINGS_VERSION})"
     ),
-    "deepseek-harness": f"DeepSeek Harness Windows Desktop {DSH_VERSION}",
+    "deepseek-harness": f"DeepSeek Harness Windows Desktop {' / '.join(DSH_SUPPORTED_VERSIONS)}",
 }
-_INVENTORY_VERSION = "2026-12-04.v8"
+_INVENTORY_VERSION = "2026-12-23.v10"
 
 _REFERENCE_THEMES = {
     "windows": "Windows user-visible color settings",
@@ -208,7 +274,7 @@ _EVIDENCE_SOURCES = {
     "matlab": "verified MATLAB R2026a mlsettings runtime schema and MathWorks matlab.colors docs",
     "github-copilot": (
         f"verified GitHub Copilot v{GITHUB_COPILOT_CATALOG_VERSION} Tauri bundle "
-        f"and ~/.copilot/data.db app_state schema v{THEME_SETTINGS_VERSION}"
+        f"and data.db user_settings + app_state schema v{THEME_SETTINGS_VERSION}"
     ),
     "deepseek-harness": (
         f"verified DeepSeek Harness Windows Desktop {DSH_VERSION} "
@@ -342,9 +408,11 @@ def field_inventory_for(target: str) -> tuple[dict[str, str], ...]:
     for name in inventory_for(target):
         mapping = mappings.get(name)
         preserved = name in PRESERVED_FIELDS.get(target, ())
+        is_typography_field = name in _TYPOGRAPHY_FIELDS.get(target, ())
         capability = (
-            "unsupported" if name in {"window.opacity", "ui.fontSize", "ui.translucentSidebar", "embedded_terminal.ansi", "embedded_terminal.minimumContrastRatio", "private.aiPanel.colors", "desktop.chrome", "custom.seedPalette"}
+            "unsupported" if name in {"window.opacity", "ui.translucentSidebar", "embedded_terminal.ansi", "embedded_terminal.minimumContrastRatio", "private.aiPanel.colors", "desktop.chrome", "custom.seedPalette", "system.fonts"}
             else "not-applicable" if preserved
+            else "supported" if is_typography_field
             else color_statuses.get(name, "unsupported") if target in {"vscode", "trae", "antigravity-ide"}
             else "supported"
         )
@@ -355,10 +423,12 @@ def field_inventory_for(target: str) -> tuple[dict[str, str], ...]:
                 "label": _field_label(name),
                 "field_category": (
                     "theme_structure" if name.endswith(".fonts")
-                    else "font" if "font" in name.casefold()
+                    else "font" if ("font" in name.casefold() or name == "jetski.typeface")
                     else "display_property" if preserved or name in TERMINAL_APPEARANCE_FIELDS or name in {
                         "EnableTransparency",
                         "SystemUsesLightTheme",
+                        "TextScaleFactor",
+                        "display.scales",
                         "appearanceTheme",
                         "userSettings.themeMode",
                         "matlab.appearance.MATLABTheme",
@@ -371,13 +441,9 @@ def field_inventory_for(target: str) -> tuple[dict[str, str], ...]:
                         "extensions.theme.pack",
                         "ntp.custom_background_dict",
                         "ntp.custom_background_local_to_device",
-                        "sync.keep_everything_synced",
-                        "sync.themes",
-                        "sync.data_type_status_for_sync_to_signin.themes",
-                        CHROME_ACCOUNT_THEME_SYNC,
-                        "app_state.theme-settings-v2.state.themeName",
-                        "app_state.theme-settings-v2.state.mode",
-                        "app_state.theme-settings-v2.state.terminalMode",
+                        "user_settings.appearance.theme.name",
+                        "user_settings.appearance.theme.mode",
+                        "user_settings.appearance.terminal.mode",
                         "app_state.native-first-paint-theme-v1",
                         DSH_MODE,
                         DSH_INSTALL,
@@ -438,10 +504,114 @@ def inventory_for(target: str) -> tuple[str, ...]:
     return FIELD_INVENTORY.get(target, ())
 
 
-def expected_capabilities(targets: tuple[str, ...], target_instances=None) -> dict[str, dict[str, str]]:
+def _active_typography_fields(target: str, typography: dict[str, Any]) -> set[str]:
+    active: set[str] = set()
+    if not typography:
+        return active
+    if target == "windows":
+        if typography.get("windows_text_scale") is not None:
+            active.add("TextScaleFactor")
+        if typography.get("display_scales"):
+            active.add("display.scales")
+    elif target == "chrome":
+        if typography.get("sans_font"):
+            active.update({
+                "webkit.webprefs.fonts.standard.Zyyy", "webkit.webprefs.fonts.standard.Hans",
+                "webkit.webprefs.fonts.sansserif.Zyyy", "webkit.webprefs.fonts.sansserif.Hans",
+            })
+        if typography.get("serif_font"):
+            active.update({"webkit.webprefs.fonts.serif.Zyyy", "webkit.webprefs.fonts.serif.Hans"})
+        if typography.get("mono_font"):
+            active.update({"webkit.webprefs.fonts.fixed.Zyyy", "webkit.webprefs.fonts.fixed.Hans"})
+        if typography.get("ui_font_size") is not None:
+            active.add("webkit.webprefs.default_font_size")
+        if typography.get("code_font_size") is not None:
+            active.add("webkit.webprefs.default_fixed_font_size")
+    elif target == "terminal":
+        if typography.get("mono_font"):
+            active.add("profile.font.face")
+        if typography.get("code_font_size") is not None:
+            active.add("profile.font.size")
+    elif target in {"vscode", "trae", "antigravity-ide"}:
+        if typography.get("sans_font"):
+            active.update({
+                "markdown.preview.fontFamily", "scm.inputFontFamily",
+                "chat.fontFamily", "notebook.markup.fontFamily",
+            })
+        if typography.get("mono_font"):
+            active.update({
+                "editor.fontFamily", "terminal.integrated.fontFamily",
+                "debug.console.fontFamily", "chat.editor.fontFamily",
+                "notebook.output.fontFamily", "editor.inlayHints.fontFamily",
+                "editor.inlineSuggest.fontFamily",
+            })
+        if typography.get("code_font_size") is not None:
+            active.update({
+                "editor.fontSize", "terminal.integrated.fontSize",
+                "debug.console.fontSize", "chat.editor.fontSize",
+                "notebook.output.fontSize",
+            })
+        if typography.get("ui_font_size") is not None:
+            active.update({
+                "markdown.preview.fontSize", "scm.inputFontSize",
+                "chat.fontSize", "notebook.markup.fontSize",
+            })
+    elif target == "chatgpt-app":
+        if typography.get("sans_font"):
+            active.update({"appearanceLightChromeTheme.fonts.ui", "appearanceDarkChromeTheme.fonts.ui"})
+        if typography.get("mono_font"):
+            active.update({"appearanceLightChromeTheme.fonts.code", "appearanceDarkChromeTheme.fonts.code"})
+        if typography.get("ui_font_size") is not None:
+            active.update({"sansFontSize", "pagesFontSize"})
+        if typography.get("code_font_size") is not None:
+            active.add("codeFontSize")
+    elif target == "antigravity":
+        if typography.get("antigravity_font"):
+            active.add("jetski.typeface")
+        if typography.get("ui_font_size") is not None:
+            active.update({"userSettings.fontSize", "jetski.fontSize"})
+    elif target == "matlab":
+        if typography.get("mono_font"):
+            active.update({"matlab.fonts.codefont.Name", "matlab.fonts.editor.code.Name"})
+        if typography.get("code_font_size") is not None:
+            active.update({"matlab.fonts.codefont.Size", "matlab.fonts.editor.code.Size"})
+        if typography.get("sans_font"):
+            active.add("matlab.fonts.editor.normal.Name")
+        if typography.get("ui_font_size") is not None:
+            active.add("matlab.fonts.editor.normal.Size")
+    elif target == "github-copilot":
+        if typography.get("mono_font"):
+            active.add("user_settings.terminal.fontFamily")
+        ui_scale, code_scale, _ = effective_copilot_scales(typography)
+        if ui_scale is not None:
+            active.add("app_state.theme-app-state-v1.state.uiFontScale")
+        if code_scale is not None:
+            active.add("app_state.theme-app-state-v1.state.codeFontScale")
+    elif target == "deepseek-harness":
+        if typography.get("sans_font"):
+            active.update({"--dsw-font-family", "--dsh-font-family-text"})
+        if typography.get("mono_font"):
+            active.update({"--dsw-font-mono", "--dsh-font-family-code", "--ds-font-family-code", "--dsh-font-family-terminal"})
+        if typography.get("ui_font_size") is not None:
+            active.update({"--dsh-content-font-size", "--dsh-content-font-size-secondary"})
+        if typography.get("code_font_size") is not None:
+            active.update({"--dsh-code-font-size", "--dsh-terminal-font-size"})
+    return active
+
+
+def expected_capabilities(
+    targets: tuple[str, ...],
+    target_instances=None,
+    *,
+    has_color: bool = True,
+    typography: dict[str, Any] | None = None,
+) -> dict[str, dict[str, str]]:
+    typography = dict(typography or {})
     result = {target: {entry["technical_field"]: entry["capability_status"] for entry in field_inventory_for(target)} for target in targets}
     for target in targets:
         instance = (target_instances or {}).get(target, {})
+        typo_fields = set(_TYPOGRAPHY_FIELDS.get(target, ()))
+        active_typo = _active_typography_fields(target, typography)
         if target in {"vscode", "trae", "antigravity-ide"}:
             result[target].update(vscode_capabilities(instance.get("color_baseline", "")))
         elif target == "terminal":
@@ -449,8 +619,19 @@ def expected_capabilities(targets: tuple[str, ...], target_instances=None) -> di
             result[target].update({name: instance.get("psreadline", {}).get("status", "unsupported") for name in ("InlinePrediction", "ListPrediction", "ListPredictionSelected")})
             result[target]["profile.adjustIndistinguishableColors"] = instance.get("native_correction", {}).get("status", "unsupported")
         elif target == "windows":
-            if instance.get("high_contrast") is not False:
-                result[target].update({name: "unsupported" for name, status in result[target].items() if status == "supported"})
-        if instance.get("status") == "skipped":
+            if has_color and instance.get("high_contrast") is not False:
+                result[target].update({name: "unsupported" for name, status in result[target].items() if status == "supported" and name not in typo_fields})
+        for name in typo_fields:
+            if name in result[target]:
+                result[target][name] = "supported" if name in active_typo else "not-applicable"
+        if target == "antigravity" and typography.get("sans_font") and not typography.get("antigravity_font"):
+            result[target]["jetski.typeface"] = "unsupported"
+        if not has_color:
+            for name, status in list(result[target].items()):
+                if name not in typo_fields and status == "supported":
+                    result[target][name] = "not-applicable"
+        if target == "deepseek-harness" and active_typo:
+            result[target][DSH_INSTALL] = "supported"
+        if instance.get("status") == "skipped" or (not has_color and not target_has_typography_work(target, typography)):
             result[target].update({name: "unsupported" for name, status in result[target].items() if status == "supported"})
     return result

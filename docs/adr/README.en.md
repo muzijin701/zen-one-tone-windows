@@ -50,3 +50,9 @@ The accepted decisions about field coverage, the canonical Plan Palette set, use
 [ADR 0026](0026-verify-antigravity-hub-background-cache.en.md) records Antigravity Hub startup background cache write-back behavior and verification rules.
 
 [ADR 0027](0027-continuous-seed-color-palette.en.md) records continuous full-sRGB palette rules, per-target acceptance boundaries, and compatibility cutover from legacy Plans and Snapshots.
+
+[ADR 0028](0028-decoupled-typography-and-non-admin-scaling.en.md) records decoupled typography and non-admin display scaling, the symmetric named CLI, all-11-target typography/scaling boundaries, removal of `cursor`, and the local-only Chrome sync policy (superseding automatic sync-toggle mutation in ADR 0020/0025).
+
+[ADR 0029](0029-oklch-tonal-ramp-dual-mode-palette.en.md) records the pure OKLCH visibly tinted tonal ramp dual-mode palette engine (`oklch-tonal-ramp-v4-tinted`), clear Light/Dark surface identity, moderately lifted natural accents, removal of legacy HLS blue-tinted text, pure-green `success` clamping (no cyan drift), binary-search solving, and switching user-facing example green to CSS standard green `#008000`.
+
+[ADR 0030](0030-transaction-scope-and-display-binding.en.md) records the frozen display selection, field-level recovery checks and reversible Harness bundle upgrade.

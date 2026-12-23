@@ -18,7 +18,7 @@ docs/
 
 ## 关键入口
 
-- **支持范围与限制**：[支持的应用与限制](supported-apps.md)列出全部 11 个默认目标、部分支持项与写入前受管关闭行为。
+- **支持范围与限制**：[支持的应用与限制](supported-apps.md)列出全部 11 个默认目标的配色、字体字号、免管理员缩放能力与写入前受管关闭行为；解耦排版与缩放规格见[字体与缩放规格](specs/2026-12-23-typography-and-display-scaling.md)及 [ADR 0028](adr/0028-decoupled-typography-and-non-admin-scaling.md)。
 - **插件分发与架构**：安装包结构与运行时边界见[架构说明](architecture.md)，公共插件市场归属与迁移见 [ADR 0023](adr/0023-centralize-plugin-distribution.md)。
 - **字段覆盖与终端可读性**：[字段证据](theme-field-coverage-evidence.md)记录受管目标的公开字段基线、自动验证与真实界面未验项；终端功能文字要求与实测见[终端规格](specs/2026-10-05-terminal-readability.md)、[测试说明](testing.md)和[终端证据记录](terminal-readability-evidence.md)。
 - **桌面应用专题文档**：
@@ -38,7 +38,7 @@ uv run --project plugin/skills/zen-one-tone-windows one-tone --help
 若要直接调试随包启动器，在 `plugin/skills/zen-one-tone-windows` 下运行：
 
 ~~~powershell
-python .\scripts\run_one_tone.py preview '#22C55E'
+python .\scripts\run_one_tone.py preview --seed-color '#008000'
 ~~~
 
 见[测试说明](testing.md)区分自动测试与真实桌面验收；运行真实 Apply 前先保存工作。

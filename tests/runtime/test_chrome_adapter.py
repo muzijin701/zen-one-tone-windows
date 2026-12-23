@@ -182,43 +182,39 @@ def test_chrome_full_cycle_applies_verifies_and_detects_drift_without_writes(tmp
     assert pref_path.read_bytes() == corrupt_bytes
 
 
-def test_chrome_theme_sync_isolation_custom_sync_verify_drift_and_rollback(tmp_path):
+def test_chrome_local_only_never_mutates_custom_sync_toggles_and_rolls_back(tmp_path):
+    initial_sync = {
+        "has_setup_completed": True,
+        "keep_everything_synced": False,
+        "themes": True,
+        "preferences": True,
+        "bookmarks": True,
+        "passwords": True,
+        "data_type_status_for_sync_to_signin": {"themes": True, "bookmarks": True},
+    }
     pref_path = _write_preferences(
         tmp_path / "Default" / "Preferences",
         {
             "browser": {"theme": {"saved_local_theme": "CAAQAEgB", "user_color2": -8635667}},
             "account_values": {"browser": {"theme": {"color_scheme": 0}}},
             "extensions": {"theme": {"id": CHROME_USER_COLOR_THEME_ID}},
-            "sync": {
-                "has_setup_completed": True,
-                "keep_everything_synced": False,
-                "themes": True,
-                "bookmarks": True,
-                "passwords": True,
-                "data_type_status_for_sync_to_signin": {"themes": True, "bookmarks": True},
-            },
+            "sync": json.loads(json.dumps(initial_sync)),
         },
     )
     adapter = ChromeAdapter(preferences_path=pref_path, process_probe=_stopped_probe)
-    plan = create_plan("#22C55E", ["chrome"], plan_id="plan-chrome-sync-iso-001", target_instances={"chrome": adapter.target_instance()})
+    plan = create_plan("#22C55E", ["chrome"], plan_id="plan-chrome-local-only-001", target_instances={"chrome": adapter.target_instance()})
     store = TransactionStore(tmp_path / "transactions")
 
     detected = adapter.detect()
     assert detected.status == "ok"
-    assert detected.metadata["sync_caveat"] is True
-    assert "isolate theme sync" in detected.message
+    assert detected.metadata["sync_caveat"] is False
 
     record = apply_plan(plan, {"chrome": adapter}, store, confirm=True)
     assert record.status == TransactionStatus.APPLIED
 
     written = json.loads(pref_path.read_text(encoding="utf-8"))
     assert "saved_local_theme" not in written["browser"]["theme"]
-    assert written["sync"]["keep_everything_synced"] is False
-    assert written["sync"]["themes"] is False
-    assert written["sync"]["data_type_status_for_sync_to_signin"]["themes"] is False
-    assert written["sync"]["bookmarks"] is True
-    assert written["sync"]["passwords"] is True
-    assert written["sync"]["data_type_status_for_sync_to_signin"]["bookmarks"] is True
+    assert written["sync"] == initial_sync
     assert written["account_values"] == {"browser": {"theme": {"color_scheme": 0}}}
 
     verified = adapter.verify(plan)
@@ -226,24 +222,7 @@ def test_chrome_theme_sync_isolation_custom_sync_verify_drift_and_rollback(tmp_p
     assert verified.verified is True
     assert verified.metadata["sync_caveat"] is False
 
-    # User re-enabling any theme sync switch or restoring saved_local_theme fails verify read-only
-    for mutate_label, mutator in (
-        ("sync.themes", lambda d: d["sync"].__setitem__("themes", True)),
-        ("sync.keep_everything_synced", lambda d: d["sync"].__setitem__("keep_everything_synced", True)),
-        ("sync.data_type_status_for_sync_to_signin.themes", lambda d: d["sync"]["data_type_status_for_sync_to_signin"].__setitem__("themes", True)),
-        ("browser.theme.saved_local_theme", lambda d: d["browser"]["theme"].__setitem__("saved_local_theme", "CAAQAEgB")),
-    ):
-        drifted = json.loads(json.dumps(written))
-        mutator(drifted)
-        _write_preferences(pref_path, drifted)
-        before_bytes = pref_path.read_bytes()
-        drift_res = adapter.verify(plan)
-        assert drift_res.status == "failed", f"expected verify failure when mutating {mutate_label}"
-        assert drift_res.verified is False
-        assert drift_res.metadata["sync_caveat"] is True
-        assert pref_path.read_bytes() == before_bytes
-
-    # Restore clean post-Apply state and mutate an unrelated setting before Rollback
+    # Post-apply user edits survive rollback, and sync toggles remain completely untouched
     post_apply = json.loads(json.dumps(written))
     post_apply["bookmark_bar"] = {"show_on_all_tabs": True}
     _write_preferences(pref_path, post_apply)
@@ -253,21 +232,20 @@ def test_chrome_theme_sync_isolation_custom_sync_verify_drift_and_rollback(tmp_p
     after_rb = json.loads(pref_path.read_text(encoding="utf-8"))
     assert after_rb["bookmark_bar"] == {"show_on_all_tabs": True}
     assert after_rb["browser"]["theme"]["saved_local_theme"] == "CAAQAEgB"
-    assert after_rb["sync"]["themes"] is True
-    assert after_rb["sync"]["keep_everything_synced"] is False
-    assert after_rb["sync"]["data_type_status_for_sync_to_signin"]["themes"] is True
+    assert after_rb["sync"] == initial_sync
 
 
-def test_chrome_theme_sync_isolation_expands_keep_everything_synced_and_rolls_back(tmp_path):
+def test_chrome_local_only_preserves_keep_everything_synced_and_rolls_back(tmp_path):
+    initial_sync = {
+        "has_setup_completed": True,
+        "keep_everything_synced": True,
+        "passwords": False,
+    }
     pref_path = _write_preferences(
         tmp_path / "Default" / "Preferences",
         {
             "browser": {"theme": {"saved_local_theme": "CAAQAEgB"}},
-            "sync": {
-                "has_setup_completed": True,
-                "keep_everything_synced": True,
-                "passwords": False,
-            },
+            "sync": json.loads(json.dumps(initial_sync)),
         },
     )
     adapter = ChromeAdapter(preferences_path=pref_path, process_probe=_stopped_probe)
@@ -277,11 +255,7 @@ def test_chrome_theme_sync_isolation_expands_keep_everything_synced_and_rolls_ba
     record = apply_plan(plan, {"chrome": adapter}, store, confirm=True)
     assert record.status == TransactionStatus.APPLIED
     written = json.loads(pref_path.read_text(encoding="utf-8"))
-    assert written["sync"]["keep_everything_synced"] is False
-    assert written["sync"]["themes"] is False
-    assert written["sync"]["bookmarks"] is True
-    assert written["sync"]["extensions"] is True
-    assert written["sync"]["passwords"] is False  # explicit False preserved
+    assert written["sync"] == initial_sync
     assert "saved_local_theme" not in written["browser"]["theme"]
 
     verified = adapter.verify(plan)
@@ -291,14 +265,11 @@ def test_chrome_theme_sync_isolation_expands_keep_everything_synced_and_rolls_ba
     rb = store.rollback(record.id, {"chrome": adapter})
     assert rb.status == TransactionStatus.ROLLED_BACK
     after_rb = json.loads(pref_path.read_text(encoding="utf-8"))
-    assert after_rb["sync"]["keep_everything_synced"] is True
-    assert after_rb["sync"]["passwords"] is False
-    assert "themes" not in after_rb["sync"]
-    assert "bookmarks" not in after_rb["sync"]
+    assert after_rb["sync"] == initial_sync
     assert after_rb["browser"]["theme"]["saved_local_theme"] == "CAAQAEgB"
 
 
-def test_chrome_unmanaged_account_values_conflict_retains_sync_caveat_after_isolation(tmp_path):
+def test_chrome_unmanaged_account_values_conflict_reports_sync_caveat(tmp_path):
     pref_path = _write_preferences(
         tmp_path / "Default" / "Preferences",
         {
@@ -314,7 +285,9 @@ def test_chrome_unmanaged_account_values_conflict_retains_sync_caveat_after_isol
     applied = adapter.apply_with_backup(plan, backup_dir)
     assert applied.status == "ok"
     assert applied.metadata["sync_caveat"] is True
-    assert "Customize Chrome" in applied.message
+    assert "account_values" in applied.message
+    written = json.loads(pref_path.read_text(encoding="utf-8"))
+    assert written["sync"] == {"has_setup_completed": True, "keep_everything_synced": False, "themes": True}
     verified = adapter.verify(plan)
     assert verified.status == "ok"
     assert verified.metadata["sync_caveat"] is True
@@ -617,43 +590,6 @@ def test_chrome_managed_process_shutdown_graceful_force_and_fail_closed(tmp_path
     assert stubborn.rollback(store.backup_path_for(record.id, "chrome")).status == "failed"
 
 
-def test_chrome_plan_freezes_sync_isolation_and_accepts_disabled_signin_state(tmp_path):
-    pref = _write_preferences(tmp_path / "Default" / "Preferences", {
-        "browser": {"theme": {"saved_local_theme": "old"}},
-        "sync": {"data_type_status_for_sync_to_signin": {"themes": False}},
-    })
-    preview = ChromeAdapter(preferences_path=pref, process_probe=_stopped_probe)
-    instance = preview.target_instance()
-    assert instance["sync_isolation_required"] is False
-    plan = create_plan("#C7EDCC", ["chrome"], target_instances={"chrome": instance})
-    adapter = ChromeAdapter(target_instance=instance, process_probe=_stopped_probe)
-    assert adapter.apply(plan).status == "ok"
-    assert adapter.verify(plan).verified
-    raw = json.loads(pref.read_text(encoding="utf-8"))
-    assert raw["sync"] == {"data_type_status_for_sync_to_signin": {"themes": False}}
-    assert "saved_local_theme" not in raw["browser"]["theme"]
-
-    raw["sync"]["data_type_status_for_sync_to_signin"]["themes"] = True
-    _write_preferences(pref, raw)
-    before = pref.read_bytes()
-    assert not adapter.verify(plan).verified
-    result = adapter.apply(plan)
-    assert result.status == "failed"
-    assert result.metadata["aborted_before_write"]
-    assert pref.read_bytes() == before
-
-    active_instance = ChromeAdapter(preferences_path=pref, process_probe=_stopped_probe).target_instance()
-    assert active_instance["sync_isolation_required"] is True
-    active_plan = create_plan("#C7EDCC", ["chrome"], target_instances={"chrome": active_instance})
-    active_adapter = ChromeAdapter(target_instance=active_instance, process_probe=_stopped_probe)
-    assert active_adapter.apply(active_plan).status == "ok"
-    assert active_adapter.verify(active_plan).verified
-    raw = json.loads(pref.read_text(encoding="utf-8"))
-    del raw["sync"]["themes"], raw["sync"]["keep_everything_synced"]
-    _write_preferences(pref, raw)
-    assert not active_adapter.verify(active_plan).verified
-
-
 def _account_sync_key(gaia):
     return base64.b64encode(hashlib.sha256(gaia.encode()).digest()).decode()
 
@@ -665,19 +601,15 @@ def _set_primary_account(pref_path, value):
     )
 
 
-@pytest.mark.parametrize("original_theme", [None, True, False])
-def test_chrome_isolates_only_the_primary_account_and_rolls_back(tmp_path, original_theme):
+def test_chrome_local_only_leaves_per_account_sync_and_secure_preferences_untouched(tmp_path):
     primary_key = _account_sync_key("primary-gaia")
     other_key = _account_sync_key("other-gaia")
-    account_prefs = {"sync.bookmarks": True, "sync.passwords": False}
-    if original_theme is not None:
-        account_prefs["sync.themes"] = original_theme
     sync = {
         "gaia_id": "primary-gaia",
-        "data_type_status_for_sync_to_signin": {"themes": False},
+        "data_type_status_for_sync_to_signin": {"themes": True},
         "selected_types_per_account": {
             other_key: {"sync.themes": True},
-            primary_key: account_prefs,
+            primary_key: {"sync.bookmarks": True, "sync.passwords": False},
         },
     }
     pref = _write_preferences(tmp_path / "Default" / "Preferences", {
@@ -686,13 +618,12 @@ def test_chrome_isolates_only_the_primary_account_and_rolls_back(tmp_path, origi
             {"account_id": "other-account", "gaia": "other-gaia"},
             {"account_id": "primary-account", "gaia": "primary-gaia"},
         ],
-        "sync": sync,
+        "sync": json.loads(json.dumps(sync)),
     })
     secure = _set_primary_account(pref, "primary-account")
     secure_bytes = secure.read_bytes()
     preview = ChromeAdapter(preferences_path=pref, process_probe=_stopped_probe)
     instance = preview.target_instance()
-    assert instance["sync_mode"] == "account"
     assert primary_key not in json.dumps(instance)
     assert "primary-gaia" not in json.dumps(instance)
     adapter = ChromeAdapter(target_instance=instance, process_probe=_stopped_probe)
@@ -702,60 +633,48 @@ def test_chrome_isolates_only_the_primary_account_and_rolls_back(tmp_path, origi
     assert record.status == TransactionStatus.APPLIED
 
     payload = json.loads(pref.read_bytes())
-    account = payload["sync"]["selected_types_per_account"][primary_key]
-    assert account == {**account_prefs, "sync.themes": False}
-    assert payload["sync"]["selected_types_per_account"][other_key]["sync.themes"] is True
-    assert "themes" not in payload["sync"]
-    assert "keep_everything_synced" not in payload["sync"]
+    assert payload["sync"] == sync
     assert secure.read_bytes() == secure_bytes
     assert "saved_local_theme" not in payload["browser"]["theme"]
     assert adapter.verify(plan).verified
 
-    account.update({"sync.themes": True, "sync.passwords": True})
-    _write_preferences(pref, payload)
-    assert not adapter.verify(plan).verified
     assert store.rollback(record.id, {"chrome": adapter}).status == TransactionStatus.ROLLED_BACK
     after = json.loads(pref.read_bytes())
-    expected = {**account_prefs, "sync.passwords": True}
-    if original_theme is False:
-        expected["sync.themes"] = True
-    assert after["sync"]["selected_types_per_account"][primary_key] == expected
-    assert after["sync"]["selected_types_per_account"][other_key]["sync.themes"] is True
+    assert after["sync"] == sync
+    assert after["browser"]["theme"]["saved_local_theme"] == "old"
     assert secure.read_bytes() == secure_bytes
 
 
-def test_chrome_rejects_account_change_even_when_preferences_did_not_change(tmp_path):
+def test_chrome_legacy_sync_snapshot_still_rolls_back_recorded_sync_keys(tmp_path):
     pref = _write_preferences(tmp_path / "Default" / "Preferences", {
-        "account_info": [
-            {"account_id": "one", "gaia": "gaia-one"},
-            {"account_id": "two", "gaia": "gaia-two"},
-        ],
+        "browser": {"theme": {"user_color2": -14498466, "color_scheme2": 0, "color_variant2": 1, "follows_system_colors": False}},
+        "sync": {"keep_everything_synced": False, "themes": False},
     })
-    _set_primary_account(pref, "one")
-    preview = ChromeAdapter(preferences_path=pref, process_probe=_stopped_probe)
-    instance = preview.target_instance()
-    plan = create_plan("#C7EDCC", ["chrome"], target_instances={"chrome": instance})
-    adapter = ChromeAdapter(target_instance=instance, process_probe=_stopped_probe)
-    backup = tmp_path / "backup"
-    assert adapter.snapshot(backup).status == "ok"
-    assert adapter.apply_with_backup(plan, backup).status == "ok"
-    applied = pref.read_bytes()
-    _set_primary_account(pref, "two")
-    assert "Preview" in adapter.apply(plan).message
-    assert not adapter.verify(plan).verified
-    assert adapter.rollback(backup).status == "failed"
-    assert pref.read_bytes() == applied
-    _set_primary_account(pref, "one")
-    assert adapter.rollback(backup).verified
-    assert "sync" not in json.loads(pref.read_bytes())
-
-
-def test_chrome_skips_unresolved_primary_account_but_allows_signed_out_profile(tmp_path):
-    path = _write_preferences(tmp_path / "Default" / "Preferences", {
-        "account_info": [{"account_id": "website-only", "gaia": "website-gaia"}],
-    })
-    instance = ChromeAdapter(preferences_path=path, process_probe=_stopped_probe).target_instance()
-    assert instance["sync_mode"] == "local"
-    _set_primary_account(path, "missing")
-    adapter = ChromeAdapter(preferences_path=path, process_probe=_stopped_probe)
-    assert adapter.detect().status == "skipped"
+    backup = tmp_path / "legacy-sync-backup"
+    backup.mkdir(parents=True)
+    legacy_state = {
+        "schema": CHROME_PREFERENCES_SCHEMA_V1,
+        "preferences_path": str(pref),
+        "profile": "Default",
+        "snapshot_sha256": hashlib.sha256(pref.read_bytes()).hexdigest(),
+        "containers": {"browser": False, "browser.theme": False, "sync": True},
+        "entries": {
+            "browser.theme.user_color2": {"existed": False},
+            "browser.theme.color_scheme2": {"existed": False},
+            "browser.theme.color_variant2": {"existed": False},
+            "browser.theme.follows_system_colors": {"existed": False},
+            "browser.theme.is_grayscale2": {"existed": False},
+            "extensions.theme.id": {"existed": False},
+            "extensions.theme.pack": {"existed": False},
+            "autogenerated.theme.color": {"existed": False},
+            "sync.keep_everything_synced": {"existed": True, "value": True},
+            "sync.themes": {"existed": False},
+        },
+    }
+    (backup / "chrome-state.json").write_text(json.dumps(legacy_state), encoding="utf-8")
+    rb = ChromeAdapter(preferences_path=pref, process_probe=_stopped_probe).rollback(backup)
+    assert rb.status == "ok"
+    assert rb.verified is True
+    restored = json.loads(pref.read_bytes())
+    assert restored["sync"] == {"keep_everything_synced": True}
+    assert "browser" not in restored

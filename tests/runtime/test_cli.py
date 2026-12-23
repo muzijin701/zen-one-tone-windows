@@ -29,7 +29,7 @@ def test_preview_inventory_uses_actual_windows_and_unknown_editor_capabilities(t
     windows = WindowsAdapter(WindowsConfig(tmp_path / "wallpapers"), InMemoryRegistryBackend({"CurrentBuild": "26200", "AppsUseLightTheme": 0, "SystemUsesLightTheme": 1}), InMemoryDesktopBackend())
     editor = VSCodeFamilyAdapter(EditorSpec("vscode", "code", tmp_path / "settings.json", tmp_path / "extensions"))
     monkeypatch.setattr("one_tone.cli.build_target_adapters", lambda *args: {"windows": windows, "vscode": editor})
-    assert main(["preview", "#22C55E", "--targets", "windows,vscode", "--plans-dir", str(tmp_path / "plans"), "--output", "json"]) == 0
+    assert main(["preview", "--seed-color", "#22C55E", "--targets", "windows,vscode", "--plans-dir", str(tmp_path / "plans"), "--output", "json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     fields = {target: {entry["technical_field"]: entry for group in groups.values() for entry in group} for target, groups in payload["field_inventory"].items()}
     assert fields["windows"]["StartTaskbarColorPrevalence"]["capability_status"] == "supported"
@@ -43,7 +43,7 @@ def test_preview_inventory_uses_actual_windows_and_unknown_editor_capabilities(t
 def test_preview_json_output_contains_plan_id_and_targets(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("ONE_TONE_CHATGPT_APP_THEME_CONFIG", str(tmp_path / "missing-config.toml"))
     code = main([
-        "preview", "#7C3AED", "--targets", "chatgpt-app",
+        "preview", "--seed-color", "#7C3AED", "--targets", "chatgpt-app",
         "--plans-dir", str(tmp_path / "plans"),
         "--state-dir", str(tmp_path / "state"),
         "--output", "json",
@@ -124,7 +124,7 @@ def test_preview_writes_plan_without_creating_transaction(tmp_path, capsys, monk
     monkeypatch.setenv("ONE_TONE_CHROME_PREFERENCES", str(tmp_path / "missing-chrome-preferences"))
 
     assert main([
-        "preview", "#7C3AED", "--targets", "chatgpt-app,chrome",
+        "preview", "--seed-color", "#7C3AED", "--targets", "chatgpt-app,chrome",
         "--plans-dir", str(plans), "--transactions-dir", str(transactions),
     ]) == 0
     assert list(plans.glob("*.json"))
@@ -291,7 +291,7 @@ def test_editor_adapter_skips_incomplete_plan_instance_without_environment_fallb
 def test_cli_defaults_runtime_data_to_single_project_directory():
     from one_tone.cli import _build_parser
 
-    args = _build_parser().parse_args(["preview", "#FFD700", "--targets", "windows"])
+    args = _build_parser().parse_args(["preview", "--seed-color", "#FFD700", "--targets", "windows"])
 
     from one_tone.cli import _default_runtime_dir
 
@@ -312,7 +312,7 @@ def test_apply_parser_defaults_transaction_retention_to_five():
 def test_preview_defaults_to_all_supported_targets():
     from one_tone.cli import DEFAULT_TARGETS, _build_parser
 
-    args = _build_parser().parse_args(["preview", "#10B981"])
+    args = _build_parser().parse_args(["preview", "--seed-color", "#10B981"])
 
     assert args.targets == ",".join(DEFAULT_TARGETS)
     assert "cursor" not in DEFAULT_TARGETS
@@ -350,7 +350,7 @@ def test_sync_and_rollback_latest_round_trip(tmp_path, capsys, monkeypatch):
     state_dir = tmp_path / "state"
 
     assert main([
-        "sync", "#22C55E", "--targets", "antigravity",
+        "sync", "--seed-color", "#22C55E", "--targets", "antigravity",
         "--plans-dir", str(plans_dir),
         "--transactions-dir", str(tx_dir),
         "--state-dir", str(state_dir),
@@ -386,7 +386,7 @@ def test_sync_preserves_skipped_verify_status_when_a_target_is_skipped(tmp_path,
     monkeypatch.setenv("ONE_TONE_CHROME_PREFERENCES", str(tmp_path / "missing-chrome" / "Preferences"))
 
     assert main([
-        "sync", "#22C55E", "--targets", "antigravity,chrome",
+        "sync", "--seed-color", "#22C55E", "--targets", "antigravity,chrome",
         "--plans-dir", str(tmp_path / "plans"),
         "--transactions-dir", str(tmp_path / "transactions"),
         "--state-dir", str(tmp_path / "state"),
@@ -425,7 +425,7 @@ def test_chrome_cli_preview_apply_verify_rollback_round_trip(tmp_path, capsys, m
     state_dir = tmp_path / "state"
 
     assert main([
-        "preview", "#22C55E", "--targets", "chrome",
+        "preview", "--seed-color", "#22C55E", "--targets", "chrome",
         "--plans-dir", str(plans_dir),
         "--transactions-dir", str(tx_dir),
         "--state-dir", str(state_dir),
@@ -487,24 +487,33 @@ def test_github_copilot_cli_preview_apply_verify_rollback_round_trip(tmp_path, c
     db_path.parent.mkdir(parents=True)
     initial_state = {
         "state": {
-            "themeName": "GitHub",
-            "mode": "dark",
-            "colorMode": "default",
-            "highContrast": False,
-            "colorVisionProfile": "none",
             "recentThemes": [],
             "codeFontScale": 100,
             "uiFontScale": 105,
-            "showPointerOnHover": False,
-            "terminalMode": "dark",
         },
-        "version": 7,
+        "version": 1,
     }
     with contextlib.closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute(
+            "CREATE TABLE user_settings ("
+            "kind TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, "
+            "revision INTEGER NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, "
+            "PRIMARY KEY (kind, name))"
+        )
+        for name, value in (
+            ("appearance.theme.name", "GitHub"),
+            ("appearance.theme.mode", "dark"),
+            ("appearance.terminal.mode", "dark"),
+        ):
+            conn.execute(
+                "INSERT INTO user_settings (kind, name, value, revision, updated_at, deleted) "
+                "VALUES ('settings', ?, ?, 1, '2026-12-23T09:00:00.000Z', 0)",
+                (name, json.dumps(value)),
+            )
         conn.execute("CREATE TABLE app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)")
         conn.execute(
             "INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?)",
-            ("theme-settings-v2", json.dumps(initial_state), "2026-11-29T09:00:00.000Z"),
+            ("theme-app-state-v1", json.dumps(initial_state), "2026-12-23T09:00:00.000Z"),
         )
         conn.commit()
 
@@ -516,7 +525,7 @@ def test_github_copilot_cli_preview_apply_verify_rollback_round_trip(tmp_path, c
     state_dir = tmp_path / "state"
 
     assert main([
-        "preview", "#22C55E", "--targets", "github-copilot",
+        "preview", "--seed-color", "#22C55E", "--targets", "github-copilot",
         "--plans-dir", str(plans_dir),
         "--transactions-dir", str(tx_dir),
         "--state-dir", str(state_dir),
@@ -526,7 +535,7 @@ def test_github_copilot_cli_preview_apply_verify_rollback_round_trip(tmp_path, c
     plan_id = preview_payload["plan_id"]
     assert preview_payload["target_instances"]["github-copilot"]["preset_name"]
     assert "Closest GitHub Copilot preset:" in preview_payload["targets"][0]["message"]
-    assert preview_payload["target_instances"]["github-copilot"]["preset_outside_tolerance"] is False
+    assert preview_payload["target_instances"]["github-copilot"]["allow_distant_preset"] is True
 
     assert main([
         "apply", plan_id, "--confirm",
@@ -559,7 +568,11 @@ def test_github_copilot_cli_preview_apply_verify_rollback_round_trip(tmp_path, c
     assert rb_payload["status"] == "ROLLED_BACK"
 
     with contextlib.closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as conn:
-        restored = json.loads(conn.execute("SELECT value FROM app_state WHERE key = 'theme-settings-v2'").fetchone()[0])
-    assert restored["state"]["themeName"] == "GitHub"
-    assert restored["state"]["mode"] == "dark"
+        us = {
+            name: json.loads(value)
+            for name, value in conn.execute("SELECT name, value FROM user_settings WHERE kind = 'settings'").fetchall()
+        }
+        restored = json.loads(conn.execute("SELECT value FROM app_state WHERE key = 'theme-app-state-v1'").fetchone()[0])
+    assert us["appearance.theme.name"] == "GitHub"
+    assert us["appearance.theme.mode"] == "dark"
     assert restored["state"]["uiFontScale"] == 105

@@ -2,9 +2,9 @@
 
 [简体中文](README.md)
 
-Pick one accent color to unify your Windows desktop, wallpaper, and everyday app themes.
+Unify your Windows desktop colors, wallpaper, typography, and non-admin display scaling across everyday apps with transactional rollback.
 
-- **Supported OS**: Windows 10 22H2+ (build `>= 19045`) and Windows 11 22H2+ (build `>= 22621`). Cursor is not supported as a theme target.
+- **Supported OS**: Windows 10 22H2+ (build `>= 19045`) and Windows 11 22H2+ (build `>= 22621`).
 
 ## Install and update
 
@@ -44,10 +44,10 @@ This Skill requires **explicit invocation**. Select it before sending your reque
 - **Claude Code**: Use `/zen-one-tone-windows` (standalone Skill) or `/zen-one-tone-windows:zen-one-tone-windows` (plugin)
 - **Antigravity / Grok Build / Copilot CLI**: Invoke `/zen-one-tone-windows` or select it from the slash menu
 
-Tell the agent your chosen Seed Color (and any specific target scope if you do not want all targets):
+Tell the agent what you want to adjust (Seed Color, font families/sizes, Windows text/display scaling, or target scope); when details are missing, the agent asks step-by-step with recommended defaults:
 
 ```text
-Use $zen-one-tone-windows to unify my computer theme with green #22C55E.
+Use $zen-one-tone-windows to unify my computer theme with green #008000, set UI sans font to Microsoft YaHei, mono font to Cascadia Mono, and font size to 16.
 ```
 
 ### Safe workflow and rollback
@@ -59,7 +59,7 @@ Use $zen-one-tone-windows to unify my computer theme with green #22C55E.
 ## What to know
 
 - Save your work first. Changing or restoring themes can close apps such as Chrome, MATLAB, GitHub Copilot desktop, and DeepSeek Harness. The tool does not reopen them for you.
-- Windows may disable transparency effects to apply the theme. Fonts and unrelated settings are preserved; unsupported settings stay unchanged.
+- Windows color theming may disable transparency effects; system font families are never edited via admin registry hacks, and only non-admin text/display scaling is managed when requested. Unspecified dimensions (color-only or typography-only) and unrelated personal settings stay preserved, and Chrome cloud sync toggles are never modified.
 - Check [supported apps and limits](docs/supported-apps.en.md) for the full target list, partial-support notes, and apps that close before writing.
 - Before uninstalling, run `rollback --latest` via your agent if you want to restore your previous desktop appearance.
 
